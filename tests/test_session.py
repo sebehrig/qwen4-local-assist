@@ -1,0 +1,213 @@
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from codex_worker import _arguments, delegate
+from qwen_agent import Agent, LocalModel
+from qwen_session import interactive, local_server, send_handoff, server_state
+
+
+def events(*choices):
+    return BytesIO(b"".join(
+        b"data: " + json.dumps({"choices": [choice]}).encode() + b"\n\n"
+        for choice in choices
+    ) + b"data: [DONE]\n\n")
+
+
+class SessionTest(unittest.TestCase):
+    def test_follow_up_model_request_includes_previous_turn(self):
+        model = Mock(side_effect=[
+            {"message": {"content": "The number is 42."}},
+            {"message": {"content": "It was 42."}},
+        ])
+        history = []
+        agent = Agent(model, None)
+        agent.run("Choose a number.", history=history)
+        agent.run("What was it?", history=history)
+        messages, tools, _ = model.call_args.args
+        self.assertEqual(tools, [])
+        self.assertEqual([entry["role"] for entry in messages], ["system", "user", "assistant", "user"])
+        self.assertEqual(messages[2]["content"], "The number is 42.")
+        self.assertEqual(history[-1]["content"], "It was 42.")
+
+    def test_streaming_tool_call_is_reassembled_before_execution(self):
+        on_text = Mock()
+        model = LocalModel(8080, "qwen4", 60, on_text=on_text)
+        model.opener = Mock()
+        model.opener.open.side_effect = [
+            events(
+                {"delta": {"tool_calls": [{"index": 0, "id": "call", "function": {"name": "read_file"}}]}},
+                {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": '{"path":'}}]}},
+                {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"module.py"}'}}]}},
+                {"delta": {}, "finish_reason": "tool_calls"},
+            ),
+            events(
+                {"delta": {"reasoning_content": "Internal.", "content": "Readable "}},
+                {"delta": {"content": "file."}},
+                {"delta": {}, "finish_reason": "stop"},
+            ),
+        ]
+        workspace = Mock()
+        workspace.read_file.return_value = {"content": "print(42)"}
+        history = []
+        self.assertEqual(Agent(model, workspace).run("Read the file.", history=history), "Readable file.")
+        workspace.read_file.assert_called_once_with(path="module.py")
+        request = model.opener.open.call_args.args[0]
+        self.assertTrue(json.loads(request.data)["stream"])
+        self.assertEqual([call.args[0] for call in on_text.call_args_list], ["Readable ", "file."])
+        self.assertEqual(history[2]["tool_call_id"], "call")
+
+    def test_truncated_stream_does_not_execute_tools(self):
+        model = LocalModel(8080, "qwen4", 60, on_text=Mock())
+        model.opener = Mock()
+        model.opener.open.return_value = events(
+            {"delta": {"tool_calls": [{"index": 0, "id": "call", "function": {
+                "name": "write_file", "arguments": '{"path":"oops","content":"x"}',
+            }}]}},
+        )
+        workspace = Mock()
+        with self.assertRaisesRegex(RuntimeError, "ended the stream"):
+            Agent(model, workspace).run("Write something.")
+        workspace.write_file.assert_not_called()
+
+    def test_ready_server_must_expose_qwen4_alias(self):
+        opener = Mock()
+        opener.open.side_effect = [BytesIO(b'{"status":"ok"}'), BytesIO(b'{"data":[{"id":"other"}]}')]
+        with self.assertRaisesRegex(RuntimeError, "model named qwen4"):
+            server_state(opener, "http://127.0.0.1:8080")
+
+    def test_reuses_ready_server_without_starting_or_stopping_it(self):
+        args = Namespace(port=8080)
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
+            "qwen_session.project_directory", return_value=Path(directory)
+        ), patch("qwen_session.server_state", return_value="ready"), patch("qwen_session.subprocess.Popen") as start:
+            with local_server(args):
+                pass
+            start.assert_not_called()
+
+    def test_started_server_is_stopped_when_session_raises(self):
+        args = Namespace(port=8080, backend="vulkan", context=32768)
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
+            "qwen_session.project_directory", return_value=Path(directory)
+        ), patch("qwen_session.server_state", return_value="absent"), patch(
+            "qwen_session.runtime_directory", return_value=Path(directory)
+        ), patch("qwen_session.find_server", return_value="llama-server"), patch(
+            "qwen_session.server_environment", return_value={}
+        ), patch("qwen_session.wait_for_server"), patch("qwen_session.subprocess.Popen") as start:
+            args.model_file = Path(directory) / "cached.gguf"
+            args.model_file.touch()
+            process = start.return_value
+            process.poll.return_value = None
+            with self.assertRaisesRegex(ValueError, "session failed"):
+                with local_server(args):
+                    raise ValueError("session failed")
+            command = start.call_args.args[0]
+            self.assertIn("--offline", command)
+            self.assertEqual(command[command.index("--gpu-layers") + 1], "40")
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once_with(timeout=10)
+
+    def test_handoff_requires_approval_and_passes_only_the_brief(self):
+        def worker(workspace, **kwargs):
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(kwargs["task"], "Synthetic repro")
+            self.assertEqual(kwargs["paths"], [])
+            self.assertFalse(kwargs["writable"])
+            self.assertTrue(kwargs["brief_only"])
+            return {"summary": "Reviewed."}
+
+        output = StringIO()
+        with redirect_stdout(output), patch("builtins.input", side_effect=["", "yes"]), patch(
+            "qwen_session.delegate", side_effect=worker
+        ) as send:
+            send_handoff("Synthetic repro")
+            send.assert_not_called()
+            send_handoff("Synthetic repro")
+            send.assert_called_once()
+        self.assertIn("Reviewed.", output.getvalue())
+
+    def test_terminal_does_not_send_a_brief_by_default(self):
+        args = Namespace(port=8080, allow_codex=False)
+        model = Mock(return_value={"message": {"content": "I'll review this locally."}})
+        with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
+            "/codex Synthetic repro", "Use Codex to review the repo", "/quit",
+        ]), patch("qwen_session.send_handoff") as send, patch("qwen_session.LocalModel", return_value=model):
+            interactive(args, None)
+        send.assert_not_called()
+        self.assertEqual(model.call_args.args[1], [])
+        self.assertIn("enable reviewed briefs", output.getvalue())
+
+    def test_natural_language_delegation_requires_approval_and_uses_a_standalone_brief(self):
+        request = "Use Codex to investigate the current repo"
+        brief = "Compare strategies for isolating flaky tests in a Python library."
+        for reply, status in (("n", "declined"), ("y", "ok")):
+            with self.subTest(reply=reply):
+                workspace = Mock()
+                workspace.read_file.return_value = {"content": "Confidential repository content."}
+                model = Mock(side_effect=[
+                    {"message": {"tool_calls": [{"id": "read", "function": {
+                        "name": "read_file", "arguments": '{"path":"private.py"}',
+                    }}]}},
+                    {"message": {"tool_calls": [{"id": "handoff", "function": {
+                        "name": "delegate_to_codex", "arguments": json.dumps({"brief": brief}),
+                    }}]}},
+                    {"message": {"content": "Finished the request."}},
+                ])
+
+                def worker(root, **kwargs):
+                    self.assertEqual(list(root.iterdir()), [])
+                    self.assertEqual(kwargs["task"], brief)
+                    self.assertEqual(kwargs["paths"], [])
+                    self.assertFalse(kwargs["writable"])
+                    self.assertTrue(kwargs["brief_only"])
+                    return {"status": "ok", "summary": "Reproduce the test in isolation."}
+
+                with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
+                    request, reply, "/quit",
+                ]), patch("qwen_session.LocalModel", return_value=model), patch(
+                    "qwen_session.delegate", side_effect=worker
+                ) as send:
+                    interactive(Namespace(port=8080, allow_codex=True), workspace)
+
+                workspace.read_file.assert_called_once_with(path="private.py")
+                self.assertIn(brief, output.getvalue())
+                messages, tools, _ = model.call_args.args
+                handoff = next(tool["function"] for tool in tools if tool["function"]["name"] == "delegate_to_codex")
+                self.assertEqual(handoff["parameters"]["required"], ["brief"])
+                self.assertEqual(json.loads(messages[-1]["content"])["status"], status)
+                if status == "ok":
+                    send.assert_called_once()
+                else:
+                    send.assert_not_called()
+
+    def test_brief_worker_rejects_nonempty_directory_and_forces_chatgpt(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            argv = _arguments("/usr/bin/codex", workspace, False, brief_only=True)
+            self.assertIn('forced_login_method="chatgpt"', argv)
+            self.assertIn("--skip-git-repo-check", argv)
+            (workspace / "private.txt").touch()
+            with self.assertRaisesRegex(ValueError, "empty read-only workspace"):
+                delegate(workspace, task="brief", acceptance="answer", paths=[], writable=False,
+                         brief_only=True)
+
+    def test_brief_worker_rejects_global_instructions(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "work"
+            workspace.mkdir()
+            (root / "AGENTS.md").write_text("Private guidance.")
+            with patch.dict("os.environ", {"CODEX_HOME": str(root)}), patch("codex_worker.subprocess.Popen") as start:
+                with self.assertRaisesRegex(ValueError, "would load global instructions"):
+                    delegate(workspace, task="brief", acceptance="answer", paths=[], writable=False,
+                             brief_only=True)
+            start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

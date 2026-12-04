@@ -69,6 +69,7 @@ class RuntimeTest(unittest.TestCase):
             "--ctx-size": "32768", "--parallel": "1", "--device": "none",
             "--hf-repo": f"{qwen_runtime.MODEL_REPO}:UD-IQ4_XS",
             "--load-mode": "mmap", "--lazy-mode": "on", "--spec-type": "none",
+            "--reasoning-effort": "low",
         }
         for flag, value in expected.items():
             self.assertEqual(command[command.index(flag) + 1], value)
@@ -77,6 +78,8 @@ class RuntimeTest(unittest.TestCase):
         self.assertNotIn("LLAMA_ARG_HOST", environment)
         self.assertNotIn("HF_TOKEN", environment)
         self.assertNotIn("LLAMA_API_KEY", environment)
+        self.assertNotIn("--threads", command)
+        self.assertNotIn("--threads-batch", command)
 
     def test_split_model_snapshot_path_and_vulkan_options(self):
         blob = self.root / "hash"
@@ -91,6 +94,29 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(command[command.index("--model") + 1], str(model))
         self.assertEqual(command[command.index("--gpu-layers") + 1], "16")
         self.assertEqual(command[command.index("--ctx-size") + 1], "65536")
+
+    def test_serve_can_disable_reasoning_and_enable_embedded_mtp(self):
+        server = self.root / "llama-server"
+        server.touch(mode=0o755)
+        with patch.object(qwen_runtime.os, "execve") as launch:
+            self.assertEqual(qwen_runtime.main([
+                "serve", "--server", str(server), "--reasoning", "off", "--mtp-draft-tokens", "1",
+            ]), 0)
+        _, command, _ = launch.call_args.args
+        for flag, value in (("--reasoning", "off"), ("--spec-type", "draft-mtp"), ("--spec-draft-n-max", "1")):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertNotIn("--reasoning-effort", command)
+
+    def test_serve_passes_through_cpu_thread_counts(self):
+        server = self.root / "llama-server"
+        server.touch(mode=0o755)
+        with patch.object(qwen_runtime.os, "execve") as launch:
+            self.assertEqual(qwen_runtime.main([
+                "serve", "--server", str(server), "--threads", "4", "--threads-batch", "6",
+            ]), 0)
+        _, command, _ = launch.call_args.args
+        self.assertEqual(command[command.index("--threads") + 1], "4")
+        self.assertEqual(command[command.index("--threads-batch") + 1], "6")
 
 
 if __name__ == "__main__":

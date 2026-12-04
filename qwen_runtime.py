@@ -97,7 +97,8 @@ def install_runtime(backend):
     return find_server(destination)
 
 
-def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, model=None):
+def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, model=None,
+                     reasoning="low", mtp_draft_tokens=0, threads=None, threads_batch=None):
     if backend == "cpu":
         if gpu_layers is not None:
             raise ValueError("--gpu-layers applies only to the Vulkan backend")
@@ -113,16 +114,37 @@ def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, 
             raise ValueError("--model must point to an existing GGUF file")
         model_flags = ["--model", str(model)]
 
+    reasoning_flags = ["--reasoning", "off"] if reasoning == "off" else ["--reasoning-effort", reasoning]
+    speculative_flags = ["--spec-type", "none"]
+    if mtp_draft_tokens:
+        speculative_flags = ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(mtp_draft_tokens)]
+
+    thread_flags = []
+    if threads is not None:
+        thread_flags.extend(["--threads", str(threads)])
+    if threads_batch is not None:
+        thread_flags.extend(["--threads-batch", str(threads_batch)])
+
     return [
-        str(server), *model_flags, *device_flags,
+        str(server), *model_flags, *device_flags, *thread_flags,
         "--host", "127.0.0.1", "--port", str(port), "--cors-origins", "localhost",
         "--alias", MODEL_ALIAS,
         "--ctx-size", str(context), "--parallel", "1",
         "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
         "--no-mmproj", "--cache-ram", "0", "--ctx-checkpoints", "2",
-        "--jinja", "--reasoning-effort", "low", "--spec-type", "none",
+        "--jinja", *reasoning_flags, *speculative_flags,
         "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
     ]
+
+
+def server_environment():
+    environment = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith("LLAMA_ARG_")
+        and key not in {"HF_TOKEN", "HF_ENDPOINT", "MODEL_ENDPOINT", "LLAMA_API_KEY"}
+    }
+    environment["LLAMA_CACHE"] = str(project_directory(".local-llm", "models"))
+    return environment
 
 
 def serve(args):
@@ -139,16 +161,11 @@ def serve(args):
     command = server_arguments(
         server, backend=args.backend, context=args.context, quant=args.quant,
         port=args.port, gpu_layers=args.gpu_layers, model=args.model,
+        reasoning=args.reasoning, mtp_draft_tokens=args.mtp_draft_tokens,
+        threads=args.threads, threads_batch=args.threads_batch,
     )
-    cache = project_directory(".local-llm", "models")
-    environment = {
-        key: value for key, value in os.environ.items()
-        if not key.startswith("LLAMA_ARG_")
-        and key not in {"HF_TOKEN", "HF_ENDPOINT", "MODEL_ENDPOINT", "LLAMA_API_KEY"}
-    }
-    environment["LLAMA_CACHE"] = str(cache)
     print(f"Starting Qwen4 at http://127.0.0.1:{args.port} with a {args.context}-token context", flush=True)
-    os.execve(server, command, environment)
+    os.execve(server, command, server_environment())
 
 
 def main(argv=None):
@@ -162,6 +179,12 @@ def main(argv=None):
     serve_parser.add_argument("--quant", choices=QUANTS, default=QUANTS[0])
     serve_parser.add_argument("--port", type=int, default=8080)
     serve_parser.add_argument("--gpu-layers", type=int, help="Vulkan layers to offload (default 10)")
+    serve_parser.add_argument("--threads", type=int, help="CPU threads for generation")
+    serve_parser.add_argument("--threads-batch", type=int, help="CPU threads for prompt processing")
+    serve_parser.add_argument("--reasoning", choices=("off", "low", "high", "xhigh"), default="low",
+                              help="Default reasoning effort for chat requests (default low)")
+    serve_parser.add_argument("--mtp-draft-tokens", type=int, choices=(0, 1, 2), default=0,
+                              help="Tokens to draft with the model's embedded MTP head (0 disables)")
     serve_parser.add_argument("--server", type=Path, help="Use an existing llama-server executable")
     serve_parser.add_argument("--model", type=Path, help="Use an existing GGUF or the first of its shards")
     args = parser.parse_args(argv)
@@ -174,6 +197,8 @@ def main(argv=None):
                 parser.error("--port must be between 1 and 65535")
             if args.gpu_layers is not None and args.gpu_layers < 0:
                 parser.error("--gpu-layers must be nonnegative")
+            if any(value is not None and value < 1 for value in (args.threads, args.threads_batch)):
+                parser.error("CPU thread counts must be positive")
             serve(args)
     except (OSError, RuntimeError, tarfile.TarError, ValueError) as error:
         print(f"qwen-runtime: {error}", file=sys.stderr)

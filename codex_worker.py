@@ -22,7 +22,7 @@ _HOST_ENV = {
 }
 
 
-def _arguments(executable: str, workspace: Path, writable: bool) -> list[str]:
+def _arguments(executable: str, workspace: Path, writable: bool, *, brief_only: bool = False) -> list[str]:
     access = "write" if writable else "read"
     # Keep the whole TOML table in one override. Some paths contain dots.
     workspace_key = json.dumps(str(workspace), ensure_ascii=False).replace("\x7f", "\\u007f")
@@ -65,6 +65,9 @@ def _arguments(executable: str, workspace: Path, writable: bool) -> list[str]:
         executable, "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
         "--strict-config", "--json", "--color", "never", "-C", str(workspace),
     ]
+    if brief_only:
+        command.append("--skip-git-repo-check")
+        overrides.extend(('forced_login_method="chatgpt"', "features.memories=false"))
     for override in overrides:
         command.extend(("-c", override))
     command.append("-")
@@ -157,9 +160,19 @@ def delegate(
     writable: bool,
     executable: str = "codex",
     timeout: float = 300,
+    brief_only: bool = False,
 ) -> dict:
     """Return a short Codex result. The caller owns consent and workspace setup."""
+    if brief_only and (writable or paths or any(workspace.iterdir())):
+        raise ValueError("A brief-only Codex handoff needs an empty read-only workspace")
     host_env = {name: os.environ[name] for name in _HOST_ENV if name in os.environ}
+    if brief_only:
+        codex_home = Path(host_env.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
+        for name in ("AGENTS.override.md", "AGENTS.md"):
+            path = codex_home / name
+            if path.is_file() and path.stat().st_size:
+                raise ValueError("Codex would load global instructions. Use a separate CODEX_HOME for reviewed briefs.")
+        host_env["CODEX_HOME"] = str(codex_home)
     path = host_env.get("PATH", os.defpath)
     host_env["PATH"] = os.pathsep.join(part for part in path.split(os.pathsep) if os.path.isabs(part))
     binary = shutil.which(executable, path=host_env["PATH"])
@@ -172,19 +185,26 @@ def delegate(
         ensure_ascii=False,
     )
     mode = "Edit files only inside this workspace." if writable else "Inspect files and report findings."
-    prompt = (
-        "Complete this delegated coding task in the current Git workspace. "
-        f"{mode} Use the relevant paths as pointers. "
-        "Report the outcome, changes, and checks performed in a concise final message.\n\n"
-        + request
-    ).encode()
+    if brief_only:
+        instructions = (
+            "Answer the approved brief below using the evidence it supplies. The workspace is empty. "
+            "Give concise findings or recommendations. If an important fact is missing, identify it or state "
+            "your assumption. Do not request a checkout or source archive."
+        )
+    else:
+        instructions = (
+            "Complete this delegated coding task in the current Git workspace. "
+            f"{mode} Use the relevant paths as pointers. "
+            "Report the outcome, changes, and checks performed in a concise final message."
+        )
+    prompt = (instructions + "\n\n" + request).encode()
     deadline = time.monotonic() + timeout
     try:
         with tempfile.TemporaryFile() as prompt_file:
             prompt_file.write(prompt)
             prompt_file.seek(0)
             with subprocess.Popen(
-                _arguments(os.path.abspath(binary), workspace, writable),
+                _arguments(os.path.abspath(binary), workspace, writable, brief_only=brief_only),
                 cwd=workspace,
                 env=host_env,
                 stdin=prompt_file,

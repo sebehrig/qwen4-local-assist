@@ -1,0 +1,83 @@
+# Using Qwen4 Local Assist
+
+## Runtime and model cache
+
+Run the bootstrap from the repository root. `setup` installs the pinned llama.cpp release and checks the archive's SHA-256. `serve` starts a loopback-only server and fetches the selected GGUF on first use. Both the runtime and model cache live under `.local-llm/`.
+
+| Setting | Default for `qwen_runtime.py serve` |
+| --- | --- |
+| Model | Unsloth Qwen4-35B-A3B `UD-IQ4_XS`, about 32 GB on disk |
+| Backend | CPU |
+| Context | 32,768 tokens in one slot |
+| Address | `127.0.0.1:8080` |
+| Reasoning and MTP | Low reasoning with MTP off |
+
+For Vulkan, the host needs Vulkan drivers and access to a GPU render device. The default manual Vulkan profile requests 10 GPU layers. The benchmark protocol shows how to compare offload settings on your own hardware.
+
+```bash
+python3 qwen_runtime.py setup --backend vulkan
+python3 qwen_runtime.py serve --backend vulkan --gpu-layers 10
+```
+
+Use `--context 65536` for a 64K slot or `--quant UD-IQ3_XXS` to select the smaller 3-bit download. `--reasoning off` suits short extraction tasks. `--mtp-draft-tokens 1` enables one-token speculative drafting with a compatible GGUF. Engram data is read on demand from the memory-mapped files, so disk size and resident memory differ.
+
+To use an existing llama.cpp build or a local model, pass `serve --server /path/to/llama-server` or `serve --model /path/to/first-shard.gguf`. Keep both GGUF shards together. Stop the preceding server before changing its profile on the same port.
+
+## Terminal sessions
+
+The launcher reuses a ready loopback server that advertises `qwen4`. Once the runtime and 4-bit shards are installed, it can also start a server offline. By default that launch uses Vulkan, 40 requested GPU layers, 32K context, and MTP depth 1. `--backend cpu` and `--context 65536` select other launch profiles. The launcher stops the server it started when you exit.
+
+From the lab checkout, add the launcher to your current shell's path to use `qwen` in other repositories, including from the VS Code terminal.
+
+```bash
+export PATH="$PATH:$PWD/bin"
+```
+
+The styled composer uses `prompt-toolkit` and `rich` from the current Python, a project-local environment, or Conda base. If the launcher falls back to the plain prompt, install the terminal dependencies locally.
+
+```bash
+python3 -m venv .local-llm/terminal-venv
+.local-llm/terminal-venv/bin/python -m pip install -r requirements-terminal.txt
+```
+
+**Enter** sends a prompt, **Alt+Enter** inserts a line break, and **/** opens the command menu. The transcript stays in terminal scrollback and input history stays in memory. Use `--plain` for the line-based prompt or `--chat` for text work without repository tools.
+
+| Command | Action |
+| --- | --- |
+| `/diff` | Review changes and new files in the worktree |
+| `/worktree` | Show the worktree path |
+| `/test` | Run the configured test command |
+| `/new` | Reset the conversation and the latest Codex reply |
+| `/quit` | Exit the session |
+
+### Worktrees and tests
+
+Start from a trusted Git repository with a committed `HEAD`. The session copies that commit into a detached worktree, so uncommitted changes from the source checkout are outside the session. Qwen's file tools operate inside the worktree, which is retained for review. Review and apply changes separately.
+
+```bash
+qwen --repo /path/to/project --test-command 'python3 -B -m unittest -v'
+```
+
+Tests require working `bubblewrap` user namespaces on Linux. The configured command runs in a read-only worktree with an isolated network namespace and writable temporary space. Use tools available under `/usr` or the worktree. Direct build output to `/tmp` if the test command needs to write files.
+
+### Optional Codex handoff
+
+Start `qwen --allow-codex` and ask for a second opinion, or enter `/codex <brief>` to supply your own. For a repository question, Qwen gathers evidence locally and proposes a standalone brief for you to review. Scroll through the exact text, then press **Y** to approve or **Esc** to cancel. The approved text is sent to hosted Codex from an empty read-only workspace. Use `/codex-result` to see the last full reply.
+
+This uses your installed Codex CLI's ChatGPT sign-in and plan allowance. Check the login with `codex login status`. If your Codex home contains global `AGENTS.md` guidance, use a separate `CODEX_HOME` signed into the same account for reviewed briefs. [Codex plan access](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) · [Global instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+
+## One-shot agent
+
+With the server running, use the Python entry point for a single task or a scripted run.
+
+```bash
+python3 qwen_agent.py --repo /path/to/project \
+  --test-command 'python3 -B -m unittest -v' \
+  'Fix the failing test and verify the result.'
+```
+
+The one-shot agent runs the configured test command after its task and returns a nonzero exit status if verification fails. Its own `--allow-codex` enables one hosted task with scoped access to the selected worktree. Hosted inference can receive files Codex inspects in that mode. Use it with a repository you are willing to share. For a handoff limited to an approved brief, use the interactive `qwen --allow-codex` flow above.
+
+## Live verification
+
+Run `python3 smoke_test.py` against the server to exercise the coding flow on a synthetic fixture. `python3 smoke_test.py --allow-codex` also exercises the hosted worker on synthetic code. Both require the local test sandbox. For a single timing probe, run `python3 benchmark_qwen.py /path/to/prompt.txt --tokens 128`. For repeated and scored trials, follow the [benchmark protocol](../benchmarks/README.md).

@@ -1,0 +1,3 @@
+.local-llm/
+__pycache__/
+*.py[cod]

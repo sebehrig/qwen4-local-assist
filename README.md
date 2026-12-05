@@ -5,7 +5,7 @@
 [![Qwen4-35B-A3B model on Hugging Face](docs/badges/model.svg)](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)
 [![MIT License](docs/badges/license.svg)](LICENSE)
 
-[Usage guide](docs/usage.md) · [Codex handoffs](#ask-codex-for-help) · [Contributing](#contributing)
+[Usage guide](docs/usage.md) · [Codex terminal](#use-qwen-in-the-codex-terminal) · [Codex handoffs](#ask-codex-for-help) · [Contributing](#contributing)
 
 ## Quick start
 
@@ -51,6 +51,13 @@ bin/qwen --repo /path/to/project --allow-codex \
 ```
 
 Qwen investigates locally and can propose a standalone brief when it needs help. It sends the approved brief from an empty workspace, then checks the suggestions against the repository and continues the task. Use `/codex <brief>` to write the brief yourself or `/codex-result` to read the latest reply. [Handoff settings and data sharing](docs/usage.md#optional-codex-handoff)
+
+## Use Qwen in the Codex terminal
+
+Set up the [local Qwen profile](docs/usage.md#codex-cli-profile-with-local-qwen), then run `bin/qwen-codex`. This opens the Codex terminal with Qwen4 as the local model and `cloud_codex` available for approved consultations. Plain `codex` uses its regular configuration.
+
+- **Local images.** Run `python3 -m qwen_assist.runtime setup-vision` once, then attach a chart or screenshot in a fresh session. The launcher loads the cached projector and processes the image locally. [Image setup](docs/usage.md#local-image-input)
+- **Handoff progress.** Run `bin/qwen-codex cloud-status` in a second terminal to see the proposed brief, dispatch status, elapsed time, and last confirmed activity.
 
 ## Contributing
 

@@ -7,9 +7,11 @@ See the [usage guide](docs/usage.md) for runtime, terminal, and handoff options.
 ## Code map
 
 - `bin/qwen` launches `qwen_assist/session.py`. `qwen_assist/terminal.py` handles input and presentation.
-- `qwen_assist/runtime.py` manages the pinned llama.cpp runtime, cached models, and server settings.
+- `bin/qwen-codex` launches `qwen_assist/codex_session.py` with the local Qwen profile. `qwen_assist/responses_bridge.py` translates Codex tool calls for llama.cpp, and `qwen_assist/local_gateway.py` provides a stable loopback endpoint for direct profile sessions.
+- `qwen_assist/runtime.py` manages the pinned llama.cpp runtime, cached models, vision projector, and server settings.
 - `qwen_assist/agent.py` handles local completions and the tool loop. `qwen_assist/workspace.py` owns Git worktrees, repository tools, and bubblewrap test isolation.
 - `qwen_assist/codex_worker.py` runs the optional hosted handoff through the user's Codex CLI login.
+- `qwen_assist/cloud_mcp.py` exposes the reviewed consultation through Codex App Server. `qwen_assist/cloud_status.py` records the latest brief and observed status in private local state.
 - `tests/` contains the offline suite and the live smoke test (`python3 -m tests.smoke`).
 - `.github/workflows/ci.yml` runs offline checks on Ubuntu.
 
@@ -21,6 +23,6 @@ See the [usage guide](docs/usage.md) for runtime, terminal, and handoff options.
 
 ## Local and hosted boundaries
 
-- Keep local inference on loopback. Repository edits go into a detached worktree for the operator to review. Preserve the test runner's read-only workspace and network isolation.
-- Interactive hosted delegation is opt-in. Show the exact brief and get explicit approval before dispatch. Send the approved brief from an empty workspace. The separate one-shot agent has a workspace delegation mode documented in the README.
+- Keep local inference and image processing on loopback. The standalone `bin/qwen` launcher edits a detached worktree, and the Codex profile uses Codex's workspace settings. Preserve the standalone test runner's read-only workspace and network isolation.
+- Interactive hosted delegation requires explicit approval of the exact text brief. Send it from an empty workspace. The [one-shot agent](docs/usage.md#one-shot-agent) has a separate workspace delegation mode.
 - Use synthetic fixtures for tests. Keep credentials, private prompts, and private source material out of committed test data.

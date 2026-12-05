@@ -6,7 +6,7 @@ This benchmark measures the Linux llama.cpp CPU and Vulkan paths for the same Qw
 
 Run the commands below from the repository root. Vulkan profiles require host access to the render device. The matrix starts one llama.cpp server at a time on an automatically selected loopback port. Stop any interactive model server first to leave memory available. Run with AC power and a consistent power profile. The suite reads the power profile and CPU energy preference when Linux exposes them.
 
-Both runtime packages can be installed with `python3 qwen_runtime.py setup --backend cpu` and `python3 qwen_runtime.py setup --backend vulkan`. The suite takes an existing model file and fingerprints each shard before launching the server. It uses no model download or hosted inference. The coding tasks require `bwrap` and `/usr/bin/python3` on a host that allows the same sandbox used by the coding smoke test.
+Both runtime packages can be installed with `python3 -m qwen_assist.runtime setup --backend cpu` and `python3 -m qwen_assist.runtime setup --backend vulkan`. The suite takes an existing model file and fingerprints each shard before launching the server. It uses no model download or hosted inference. The coding tasks require `bwrap` and `/usr/bin/python3` on a host that allows the same sandbox used by the coding smoke test.
 
 Find the first shard of the locally cached 4-bit model.
 
@@ -17,21 +17,21 @@ model=$(find .local-llm/models -name '*UD-IQ4_XS-00001-of-00002.gguf' -print -qu
 Screen the current Vulkan settings and the 40-layer candidate. Compare MTP depths 0 and 1 on fixed generation and on a scored invoice extraction.
 
 ```bash
-python3 benchmark_suite.py --model "$model" --backend vulkan --context 32768 \
+python3 -m benchmarks.suite --model "$model" --backend vulkan --context 32768 \
   --gpu-layers 10 40 --mtp 0 1 --workloads decode invoice
 ```
 
 Run the CPU and current Vulkan profiles against the same 12K coding task at both context sizes. The defaults are 2 generation threads and 4 batch threads. Use `--threads` and `--threads-batch` to measure a separately identified CPU or Vulkan thread configuration.
 
 ```bash
-python3 benchmark_suite.py --model "$model" --backend cpu vulkan \
+python3 -m benchmarks.suite --model "$model" --backend cpu vulkan \
   --context 32768 65536 --gpu-layers 10 --mtp 0 --workloads coding-12k
 ```
 
 Include the shortlisted Vulkan configuration in a separate run. For example, if 40 layers with MTP depth 1 wins the short run, measure it at both context sizes, with the longer task included at 64K.
 
 ```bash
-python3 benchmark_suite.py --model "$model" --backend vulkan \
+python3 -m benchmarks.suite --model "$model" --backend vulkan \
   --context 32768 65536 --gpu-layers 40 --mtp 1 \
   --workloads coding-12k coding-52k
 ```
@@ -77,7 +77,7 @@ The [CogniTech Arc 140V experiment](https://www.cognitech.systems/blog/artificia
 The [results page](RESULTS.md) embeds the generated PNGs and token-per-second tables. Rebuild it from the included measurements. Report generation needs Matplotlib, while inference and data collection use the standard library.
 
 ```bash
-python3 benchmark_report.py \
+python3 -m benchmarks.report \
   benchmarks/results/arc-140v-native-512-128.json \
   benchmarks/results/arc-140v-server-short.json
 ```

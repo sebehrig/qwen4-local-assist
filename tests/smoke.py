@@ -8,10 +8,10 @@ import sys
 import tempfile
 import time
 
-from agent_workspace import GIT_ENV, Workspace, create_worktree
-from codex_worker import delegate
-from qwen_agent import Agent, LocalModel, terminal_text
-from qwen_runtime import project_directory
+from qwen_assist.workspace import GIT_ENV, Workspace, create_worktree
+from qwen_assist.codex_worker import delegate
+from qwen_assist.agent import Agent, LocalModel, terminal_text
+from qwen_assist.runtime import project_directory
 
 
 SOURCE = '''def clamp(value, lower, upper):

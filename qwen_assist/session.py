@@ -16,14 +16,14 @@ from unicodedata import category
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 
-from agent_workspace import GIT_ARGS, GIT_ENV, Workspace, create_worktree
-from codex_worker import delegate
-from qwen_agent import Agent, LocalModel, NoRedirect, terminal_text, tool_result
-from qwen_runtime import (
+from .workspace import GIT_ARGS, GIT_ENV, Workspace, create_worktree
+from .codex_worker import delegate
+from .agent import Agent, LocalModel, NoRedirect, terminal_text, tool_result
+from .runtime import (
     MODEL_ALIAS, MODEL_REPO, QUANTS, find_server, project_directory,
     runtime_directory, server_arguments, server_environment,
 )
-from qwen_terminal import PlainTerminal, StyledTerminal
+from .terminal import PlainTerminal, StyledTerminal
 
 
 PROMPT_LIMIT = 100_000
@@ -48,7 +48,7 @@ def cached_model():
         second = first.with_name(first.name.replace("-00001-", "-00002-"))
         if first.is_file() and second.is_file():
             return first
-    raise RuntimeError("The cached Qwen4 4-bit shards are missing. Run qwen_runtime.py serve to download them.")
+    raise RuntimeError("The cached Qwen4 4-bit shards are missing. Run python3 -m qwen_assist.runtime serve to download them.")
 
 
 def server_state(opener, base_url):
@@ -110,7 +110,7 @@ def local_server(args):
 
         runtime = runtime_directory(args.backend)
         if not runtime.is_dir():
-            raise RuntimeError(f"Run python3 qwen_runtime.py setup --backend {args.backend} first")
+            raise RuntimeError(f"Run python3 -m qwen_assist.runtime setup --backend {args.backend} first")
         server = find_server(runtime)
         vulkan = args.backend == "vulkan"
         command = server_arguments(

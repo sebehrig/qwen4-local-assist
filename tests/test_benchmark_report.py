@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from benchmark_report import END, START, collect, publish_results, workload_table
+from benchmarks.report import END, START, collect, publish_results, workload_table
 
 
 def make_report():
@@ -57,7 +57,7 @@ class BenchmarkReportTests(unittest.TestCase):
             original = f"# Project\n\n{START}\nOld results\n{END}\n\n## More\n"
             readme.write_text(original)
             report.write_text(json.dumps(make_report()))
-            with patch("benchmark_report.plot_throughput", side_effect=lambda _, __, path: path.touch()):
+            with patch("benchmarks.report.plot_throughput", side_effect=lambda _, __, path: path.touch()):
                 publish_results([report], readme)
                 first = readme.read_text()
                 publish_results([report], readme)
@@ -91,9 +91,9 @@ class BenchmarkReportTests(unittest.TestCase):
             report.parent.mkdir(parents=True)
             report.write_text(json.dumps(make_report()))
             readme.write_text(f"# Qwen4 measurements\n\n{START}\n{END}\n")
-            with patch("benchmark_report.BENCHMARKS", benchmarks), patch(
-                "benchmark_report.RESULTS_PAGE", readme,
-            ), patch("benchmark_report.plot_throughput", side_effect=lambda _, __, path: path.touch()):
+            with patch("benchmarks.report.BENCHMARKS", benchmarks), patch(
+                "benchmarks.report.RESULTS_PAGE", readme,
+            ), patch("benchmarks.report.plot_throughput", side_effect=lambda _, __, path: path.touch()):
                 publish_results([report], readme)
             generated = readme.read_text()
             self.assertIn("[benchmark protocol](README.md)", generated)

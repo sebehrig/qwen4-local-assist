@@ -40,7 +40,7 @@ settings=(--backend vulkan --context 32768 --gpu-layers 40 --mtp 0
 status=0
 for model in qwen36 qwen4; do
     result=0
-    python3 benchmark_suite.py --model "${!model}" "${settings[@]}" \
+    python3 -m benchmarks.suite --model "${!model}" "${settings[@]}" \
         --output-dir "$comparison/$model" || result=$?
     if (( result == 130 )); then
         exit 130
@@ -58,7 +58,7 @@ if (( status == 0 )); then
 <!-- benchmark-results:start -->
 <!-- benchmark-results:end -->
 MD
-    MPLCONFIGDIR="$comparison/mpl-cache" python3 benchmark_report.py \
+    MPLCONFIGDIR="$comparison/mpl-cache" python3 -m benchmarks.report \
         "$comparison/qwen36/report.json" "$comparison/qwen4/report.json" --readme "$comparison/README.md"
     printf 'Comparison charts and tables: %s/README.md\n' "$comparison"
 fi

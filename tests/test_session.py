@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from codex_worker import _arguments, delegate
-from qwen_agent import Agent, LocalModel
-from qwen_session import interactive, local_server, send_handoff, server_state
+from qwen_assist.codex_worker import _arguments, delegate
+from qwen_assist.agent import Agent, LocalModel
+from qwen_assist.session import interactive, local_server, send_handoff, server_state
 
 
 def events(*choices):
@@ -84,8 +84,8 @@ class SessionTest(unittest.TestCase):
     def test_reuses_ready_server_without_starting_or_stopping_it(self):
         args = Namespace(port=8080)
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
-            "qwen_session.project_directory", return_value=Path(directory)
-        ), patch("qwen_session.server_state", return_value="ready"), patch("qwen_session.subprocess.Popen") as start:
+            "qwen_assist.session.project_directory", return_value=Path(directory)
+        ), patch("qwen_assist.session.server_state", return_value="ready"), patch("qwen_assist.session.subprocess.Popen") as start:
             with local_server(args):
                 pass
             start.assert_not_called()
@@ -93,12 +93,12 @@ class SessionTest(unittest.TestCase):
     def test_started_server_is_stopped_when_session_raises(self):
         args = Namespace(port=8080, backend="vulkan", context=32768)
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
-            "qwen_session.project_directory", return_value=Path(directory)
-        ), patch("qwen_session.server_state", return_value="absent"), patch(
-            "qwen_session.runtime_directory", return_value=Path(directory)
-        ), patch("qwen_session.find_server", return_value="llama-server"), patch(
-            "qwen_session.server_environment", return_value={}
-        ), patch("qwen_session.wait_for_server"), patch("qwen_session.subprocess.Popen") as start:
+            "qwen_assist.session.project_directory", return_value=Path(directory)
+        ), patch("qwen_assist.session.server_state", return_value="absent"), patch(
+            "qwen_assist.session.runtime_directory", return_value=Path(directory)
+        ), patch("qwen_assist.session.find_server", return_value="llama-server"), patch(
+            "qwen_assist.session.server_environment", return_value={}
+        ), patch("qwen_assist.session.wait_for_server"), patch("qwen_assist.session.subprocess.Popen") as start:
             args.model_file = Path(directory) / "cached.gguf"
             args.model_file.touch()
             process = start.return_value
@@ -123,7 +123,7 @@ class SessionTest(unittest.TestCase):
 
         output = StringIO()
         with redirect_stdout(output), patch("builtins.input", side_effect=["", "yes"]), patch(
-            "qwen_session.delegate", side_effect=worker
+            "qwen_assist.session.delegate", side_effect=worker
         ) as send:
             send_handoff("Synthetic repro")
             send.assert_not_called()
@@ -136,7 +136,7 @@ class SessionTest(unittest.TestCase):
         model = Mock(return_value={"message": {"content": "I'll review this locally."}})
         with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
             "/codex Synthetic repro", "Use Codex to review the repo", "/quit",
-        ]), patch("qwen_session.send_handoff") as send, patch("qwen_session.LocalModel", return_value=model):
+        ]), patch("qwen_assist.session.send_handoff") as send, patch("qwen_assist.session.LocalModel", return_value=model):
             interactive(args, None)
         send.assert_not_called()
         self.assertEqual(model.call_args.args[1], [])
@@ -169,8 +169,8 @@ class SessionTest(unittest.TestCase):
 
                 with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
                     request, reply, "/quit",
-                ]), patch("qwen_session.LocalModel", return_value=model), patch(
-                    "qwen_session.delegate", side_effect=worker
+                ]), patch("qwen_assist.session.LocalModel", return_value=model), patch(
+                    "qwen_assist.session.delegate", side_effect=worker
                 ) as send:
                     interactive(Namespace(port=8080, allow_codex=True), workspace)
 
@@ -202,7 +202,7 @@ class SessionTest(unittest.TestCase):
             workspace = root / "work"
             workspace.mkdir()
             (root / "AGENTS.md").write_text("Private guidance.")
-            with patch.dict("os.environ", {"CODEX_HOME": str(root)}), patch("codex_worker.subprocess.Popen") as start:
+            with patch.dict("os.environ", {"CODEX_HOME": str(root)}), patch("qwen_assist.codex_worker.subprocess.Popen") as start:
                 with self.assertRaisesRegex(ValueError, "would load global instructions"):
                     delegate(workspace, task="brief", acceptance="answer", paths=[], writable=False,
                              brief_only=True)

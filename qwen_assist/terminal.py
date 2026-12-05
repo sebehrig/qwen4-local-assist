@@ -2,7 +2,7 @@
 
 import sys
 
-from qwen_agent import terminal_text
+from .agent import terminal_text
 
 
 class PlainTerminal:

@@ -7,7 +7,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from codex_worker import _arguments, delegate
+from qwen_assist.codex_worker import _arguments, delegate
 
 
 class CodexWorkerTests(unittest.TestCase):
@@ -110,7 +110,7 @@ class CodexWorkerTests(unittest.TestCase):
             import sys
             sys.stdout.write("x" * 10000)
         """)
-        with patch("codex_worker._MAX_EVENTS", 100):
+        with patch("qwen_assist.codex_worker._MAX_EVENTS", 100):
             result = self.run_worker()
         self.assertEqual(result["status"], "error")
         self.assertIn("exceeded the limit", result["summary"])

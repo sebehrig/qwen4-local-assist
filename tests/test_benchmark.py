@@ -3,7 +3,7 @@ from io import BytesIO
 import unittest
 from unittest.mock import patch
 
-from benchmark_qwen import benchmark
+from benchmarks.probe import benchmark
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class BenchmarkTests(unittest.TestCase):
             b'data: {"content":"","stop":true,"timings":{"prompt_n":20,"predicted_n":1}}\n\n'
             b'data: [DONE]\n\n'
         )
-        with patch("benchmark_qwen.build_opener") as opener:
+        with patch("benchmarks.probe.build_opener") as opener:
             request = opener.return_value.open
             request.return_value = events
             result = benchmark("fixture", 8080, 1, 120)
@@ -28,7 +28,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_rejects_truncated_token_stream(self):
         events = BytesIO(b'data: {"content":"partial","timings":{"prompt_n":20}}\n\n')
-        with patch("benchmark_qwen.build_opener") as opener:
+        with patch("benchmarks.probe.build_opener") as opener:
             opener.return_value.open.return_value = events
             with self.assertRaisesRegex(RuntimeError, "complete benchmark"):
                 benchmark("fixture", 8080, 5, 120)

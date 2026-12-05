@@ -15,8 +15,7 @@ from tempfile import TemporaryDirectory
 
 START = "<!-- benchmark-results:start -->"
 END = "<!-- benchmark-results:end -->"
-ROOT = Path(__file__).resolve().parent
-BENCHMARKS = ROOT / "benchmarks"
+BENCHMARKS = Path(__file__).resolve().parent
 RESULTS_PAGE = BENCHMARKS / "RESULTS.md"
 WORKLOAD_TITLES = {
     "native-512-128": "Native 512/128",

@@ -9,7 +9,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from qwen_agent import NoRedirect, terminal_text
+from qwen_assist.agent import NoRedirect, terminal_text
 
 
 def benchmark(prompt, port, tokens, timeout):

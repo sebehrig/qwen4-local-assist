@@ -4,7 +4,7 @@
 
 Run the bootstrap from the repository root. `setup` installs the pinned llama.cpp release and checks the archive's SHA-256. `serve` starts a loopback-only server and fetches the selected GGUF on first use. Both the runtime and model cache live under `.local-llm/`.
 
-| Setting | Default for `qwen_runtime.py serve` |
+| Setting | Default for `python3 -m qwen_assist.runtime serve` |
 | --- | --- |
 | Model | Unsloth Qwen4-35B-A3B `UD-IQ4_XS`, about 32 GB on disk |
 | Backend | CPU |
@@ -15,8 +15,8 @@ Run the bootstrap from the repository root. `setup` installs the pinned llama.cp
 For Vulkan, the host needs Vulkan drivers and access to a GPU render device. The default manual Vulkan profile requests 10 GPU layers. The benchmark protocol shows how to compare offload settings on your own hardware.
 
 ```bash
-python3 qwen_runtime.py setup --backend vulkan
-python3 qwen_runtime.py serve --backend vulkan --gpu-layers 10
+python3 -m qwen_assist.runtime setup --backend vulkan
+python3 -m qwen_assist.runtime serve --backend vulkan --gpu-layers 10
 ```
 
 Use `--context 65536` for a 64K slot or `--quant UD-IQ3_XXS` to select the smaller 3-bit download. `--reasoning off` suits short extraction tasks. `--mtp-draft-tokens 1` enables one-token speculative drafting with a compatible GGUF. Engram data is read on demand from the memory-mapped files, so disk size and resident memory differ.
@@ -71,7 +71,7 @@ This uses your installed Codex CLI's ChatGPT sign-in and plan allowance. Check t
 With the server running, use the Python entry point for a single task or a scripted run.
 
 ```bash
-python3 qwen_agent.py --repo /path/to/project \
+python3 -m qwen_assist.agent --repo /path/to/project \
   --test-command 'python3 -B -m unittest -v' \
   'Fix the failing test and verify the result.'
 ```
@@ -80,4 +80,4 @@ The one-shot agent runs the configured test command after its task and returns a
 
 ## Live verification
 
-Run `python3 smoke_test.py` against the server to exercise the coding flow on a synthetic fixture. `python3 smoke_test.py --allow-codex` also exercises the hosted worker on synthetic code. Both require the local test sandbox. For a single timing probe, run `python3 benchmark_qwen.py /path/to/prompt.txt --tokens 128`. For repeated and scored trials, follow the [benchmark protocol](../benchmarks/README.md).
+Run `python3 -m tests.smoke` against the server to exercise the coding flow on a synthetic fixture. `python3 -m tests.smoke --allow-codex` also exercises the hosted worker on synthetic code. Both require the local test sandbox. For a single timing probe, run `python3 -m benchmarks.probe /path/to/prompt.txt --tokens 128`. For repeated and scored trials, follow the [benchmark protocol](../benchmarks/README.md).

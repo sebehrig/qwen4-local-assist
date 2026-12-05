@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from agent_workspace import PRIVATE_NAMES, protected_paths
+from .workspace import PRIVATE_NAMES, protected_paths
 
 
 _MAX_EVENTS = 8 * 1024 * 1024

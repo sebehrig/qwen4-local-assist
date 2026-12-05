@@ -12,18 +12,18 @@ for argument in "$@"; do
 done
 
 if [[ -t 0 && -t 1 && $plain == false && ${TERM:-dumb} != dumb ]]; then
-    if ! "$python" -c 'import prompt_toolkit, rich' 2>/dev/null; then
+    if ! "$python" -P -c 'import prompt_toolkit, rich' 2>/dev/null; then
         local_python="$root/.local-llm/terminal-venv/bin/python"
         conda_executable=${CONDA_EXE:-}
-        if [[ -x $local_python ]] && "$local_python" -c 'import prompt_toolkit, rich' 2>/dev/null; then
+        if [[ -x $local_python ]] && "$local_python" -P -c 'import prompt_toolkit, rich' 2>/dev/null; then
             python=$local_python
         elif [[ -n $conda_executable ]]; then
             conda_python="${conda_executable%/*}/python3"
-            if [[ -x $conda_python ]] && "$conda_python" -c 'import prompt_toolkit, rich' 2>/dev/null; then
+            if [[ -x $conda_python ]] && "$conda_python" -P -c 'import prompt_toolkit, rich' 2>/dev/null; then
                 python=$conda_python
             fi
         fi
     fi
 fi
 
-exec "$python" "$root/qwen_session.py" "$@"
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec "$python" -P -m qwen_assist.session "$@"

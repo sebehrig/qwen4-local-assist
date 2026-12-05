@@ -6,11 +6,12 @@ See the [usage guide](docs/usage.md) for runtime and terminal options and the [b
 
 ## Code map
 
-- `bin/qwen`, `qwen_session.py`, and `qwen_terminal.py` handle launch, session state, and terminal presentation.
-- `qwen_runtime.py` manages the pinned llama.cpp runtime, cached models, and server settings.
-- `qwen_agent.py` handles local completions and the tool loop. `agent_workspace.py` owns Git worktrees, repository tools, and bubblewrap test isolation.
-- `codex_worker.py` runs the optional hosted handoff through the user's Codex CLI login.
-- `smoke_test.py`, `benchmark_qwen.py`, `benchmark_suite.py`, and `benchmark_report.py` cover live verification, measurement, and reporting.
+- `bin/qwen` launches `qwen_assist/session.py`. `qwen_assist/terminal.py` handles input and presentation.
+- `qwen_assist/runtime.py` manages the pinned llama.cpp runtime, cached models, and server settings.
+- `qwen_assist/agent.py` handles local completions and the tool loop. `qwen_assist/workspace.py` owns Git worktrees, repository tools, and bubblewrap test isolation.
+- `qwen_assist/codex_worker.py` runs the optional hosted handoff through the user's Codex CLI login.
+- `benchmarks/` contains the probe, suite, and report modules alongside workloads and results.
+- `tests/` contains the offline suite and the live smoke test (`python3 -m tests.smoke`).
 
 ## Development and verification
 

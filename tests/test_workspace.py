@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from agent_workspace import Workspace, create_worktree
+from qwen_assist.workspace import Workspace, create_worktree
 
 
 def git(repo, *args):
@@ -119,7 +119,7 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workspace.run_tests()
         workspace.test_command = ["python3", "-m", "unittest"]
-        with patch("agent_workspace.shutil.which", return_value=None):
+        with patch("qwen_assist.workspace.shutil.which", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "require bubblewrap"):
                 workspace.run_tests()
 
@@ -127,8 +127,8 @@ class WorkspaceTests(unittest.TestCase):
         workspace = self.create()
         workspace.test_command = ["python3", "-m", "unittest"]
         with (
-            patch("agent_workspace.shutil.which", return_value="/usr/bin/bwrap"),
-            patch("agent_workspace._run", return_value=(0, b"passed", b"", False)) as runner,
+            patch("qwen_assist.workspace.shutil.which", return_value="/usr/bin/bwrap"),
+            patch("qwen_assist.workspace._run", return_value=(0, b"passed", b"", False)) as runner,
         ):
             result = workspace.run_tests()
         args = runner.call_args.args[0]

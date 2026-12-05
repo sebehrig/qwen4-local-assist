@@ -10,9 +10,9 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from agent_workspace import Workspace, create_worktree
-from codex_worker import delegate
-from qwen_runtime import project_directory
+from .workspace import Workspace, create_worktree
+from .codex_worker import delegate
+from .runtime import project_directory
 
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024

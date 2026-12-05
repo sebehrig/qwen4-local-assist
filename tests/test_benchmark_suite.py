@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from benchmark_qwen import measure
-from benchmark_suite import identify_model, main, startup_details, trial
+from benchmarks.probe import measure
+from benchmarks.suite import identify_model, main, startup_details, trial
 from benchmarks.host import gpu_counters, resource_delta
 from benchmarks.scoring import RETRY_CHECKS, score_invoice, score_retry
 from benchmarks.workloads import INVOICE_EXPECTED, RETRY_FILE, RETRY_SOURCE, WORKLOADS, coding_prompt
@@ -28,7 +28,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
             {"choices": [], "timings": TIMINGS},
         ]
         wire = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
-        with patch("benchmark_qwen.build_opener") as opener:
+        with patch("benchmarks.probe.build_opener") as opener:
             request = opener.return_value.open
             request.return_value = BytesIO(wire.encode())
             result, answer, finish = measure("fixture", 8080, 128, 120, chat=True)
@@ -108,9 +108,9 @@ class BenchmarkSuiteTests(unittest.TestCase):
 
     def test_trial_rejects_cache_reuse(self):
         metrics = {"timings": dict(TIMINGS, cache_n=1)}
-        with patch("benchmark_suite.measure", return_value=(metrics, "", None)), patch(
-            "benchmark_suite.resources", return_value=({}, {})
-        ), patch("benchmark_suite.speculation", return_value={}):
+        with patch("benchmarks.suite.measure", return_value=(metrics, "", None)), patch(
+            "benchmarks.suite.resources", return_value=({}, {})
+        ), patch("benchmarks.suite.speculation", return_value={}):
             with self.assertRaisesRegex(RuntimeError, "reused prompt"):
                 trial(WORKLOADS["decode"], 32768, 8080, 1, None, 60)
 
@@ -121,7 +121,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
 
         sample = {"timings": TIMINGS, "first_token_seconds": 1.1, "total_seconds": 17}
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch.multiple(
-            "benchmark_suite",
+            "benchmarks.suite",
             project_directory=lambda *_: Path(directory),
             local_port=lambda: 8080,
             probe_runtime=lambda *_: (Path("llama-server"), {}),
@@ -130,8 +130,8 @@ class BenchmarkSuiteTests(unittest.TestCase):
             measure=lambda *_: ({}, "", None),
             startup_details=lambda *_: {},
             host_info=lambda: {},
-        ), patch("benchmark_suite.trial", side_effect=[sample, TimeoutError("fixture"), sample, sample]), patch(
-            "benchmark_suite.server_environment", return_value={}
+        ), patch("benchmarks.suite.trial", side_effect=[sample, TimeoutError("fixture"), sample, sample]), patch(
+            "benchmarks.suite.server_environment", return_value={}
         ), patch("sys.stderr", new_callable=StringIO):
             status = main(["--model", "mock.gguf", "--workloads", "decode", "--repeats", "2",
                            "--context", "32768", "65536"])

@@ -18,12 +18,12 @@ import tempfile
 import time
 from urllib.request import ProxyHandler, build_opener
 
-from benchmark_qwen import measure
+from .probe import measure
 from benchmarks.host import host_info, resource_delta, resources
 from benchmarks.scoring import sandbox_preflight, score_invoice, score_retry
 from benchmarks.workloads import WORKLOADS
-from qwen_agent import NoRedirect, terminal_text
-from qwen_runtime import (
+from qwen_assist.agent import NoRedirect, terminal_text
+from qwen_assist.runtime import (
     QUANTS, RUNTIME_VERSION, find_server, project_directory, runtime_directory,
     server_arguments, server_environment,
 )

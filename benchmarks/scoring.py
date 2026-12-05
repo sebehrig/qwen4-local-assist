@@ -6,7 +6,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from agent_workspace import GIT_ARGS, GIT_ENV, Workspace
+from qwen_assist.workspace import GIT_ARGS, GIT_ENV, Workspace
 from benchmarks.workloads import INVOICE_EXPECTED, RETRY_FILE, RETRY_SOURCE
 
 

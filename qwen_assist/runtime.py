@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_VERSION = "b12973"
 RELEASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{RUNTIME_VERSION}"
 # Published at https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b12973
@@ -151,7 +151,7 @@ def serve(args):
     if args.server is None:
         runtime = runtime_directory(args.backend)
         if not runtime.exists():
-            raise RuntimeError(f"Run python3 qwen_runtime.py setup --backend {args.backend} first")
+            raise RuntimeError(f"Run python3 -m qwen_assist.runtime setup --backend {args.backend} first")
         server = find_server(runtime)
     else:
         server = args.server.expanduser().resolve()

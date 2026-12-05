@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from agent_workspace import Workspace, create_worktree
-from qwen_agent import Agent
-from smoke_test import SOURCE, fixture
+from qwen_assist.workspace import Workspace, create_worktree
+from qwen_assist.agent import Agent
+from tests.smoke import SOURCE, fixture
 
 
 def reply(*calls):

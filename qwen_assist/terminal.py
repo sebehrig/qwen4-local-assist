@@ -42,7 +42,9 @@ class StyledTerminal:
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.styles import Style
         from rich.console import Console
+        from rich.live import Live
         from rich.markdown import Heading, Markdown
+        from rich.text import Text
 
         class HeadingLeft(Heading):
             LEVEL_ALIGN = {}
@@ -89,7 +91,9 @@ class StyledTerminal:
             "bottom-toolbar": "noinherit ansigray", "review": "ansiyellow bold",
         })
         self.markdown = TranscriptMarkdown
-        self.mode = "Codex available" if allow_codex else "Local only"
+        self.live = Live
+        self.text = Text
+        self.mode = "Codex by approval" if allow_codex else "Local only"
         self.console = Console()
         self.composer = PromptSession(
             self.compose_prompt,
@@ -105,6 +109,8 @@ class StyledTerminal:
             bottom_toolbar=lambda: f" Enter send  ·  Alt+Enter newline  ·  / commands  ·  {self.mode} ",
         )
         self.status = None
+        self.preview = None
+        self.preview_text = ""
 
     def compose_prompt(self):
         width = min(self.console.width, 92)
@@ -175,16 +181,30 @@ class StyledTerminal:
         self.console.print(content, width=min(self.console.width, 92))
 
     def start(self, label):
+        if self.preview is not None:
+            self.stop()
         if self.status is None:
             self.status = self.console.status(label, spinner="dots", spinner_style="cyan")
             self.status.start()
         else:
             self.status.update(label)
 
+    def stream(self, value):
+        if self.preview is None:
+            self.stop()
+            self.preview = self.live(console=self.console, transient=True)
+            self.preview.start()
+        self.preview_text = (self.preview_text + terminal_text(value))[-4000:]
+        self.preview.update(self.text(self.preview_text))
+
     def progress(self, label):
         self.start(label)
 
     def stop(self):
+        if self.preview is not None:
+            self.preview.stop()
+            self.preview = None
+            self.preview_text = ""
         if self.status is not None:
             self.status.stop()
             self.status = None

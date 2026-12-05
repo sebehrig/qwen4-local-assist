@@ -65,6 +65,7 @@ class CodexWorkerTests(unittest.TestCase):
             assert "OPENAI_API_KEY" not in os.environ
             assert "SSH_AUTH_SOCK" not in os.environ
             assert sys.argv[-1] == "-"
+            assert "--model=frontier-model" in sys.argv
             assert sys.argv[sys.argv.index("-C") + 1] == os.getcwd()
             print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
             print("invalid line")
@@ -78,7 +79,7 @@ class CodexWorkerTests(unittest.TestCase):
             print(json.dumps({"type": "turn.completed"}))
         """)
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-secret", "SSH_AUTH_SOCK": "/test"}):
-            self.assertEqual(self.run_worker(), {
+            self.assertEqual(self.run_worker(model="frontier-model"), {
                 "status": "ok", "summary": "Fixed and tested", "thread_id": "test-thread"
             })
 

@@ -119,7 +119,7 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(kwargs["paths"], [])
             self.assertFalse(kwargs["writable"])
             self.assertTrue(kwargs["brief_only"])
-            return {"summary": "Reviewed."}
+            return {"status": "ok", "summary": "Reviewed."}
 
         output = StringIO()
         with redirect_stdout(output), patch("builtins.input", side_effect=["", "yes"]), patch(
@@ -142,22 +142,28 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(model.call_args.args[1], [])
         self.assertIn("enable reviewed briefs", output.getvalue())
 
-    def test_natural_language_delegation_requires_approval_and_uses_a_standalone_brief(self):
-        request = "Use Codex to investigate the current repo"
+    def test_qwen_resumes_local_work_after_the_operator_reviews_a_brief(self):
+        request = "Investigate the flaky test and fix it"
         brief = "Compare strategies for isolating flaky tests in a Python library."
         for reply, status in (("n", "declined"), ("y", "ok")):
             with self.subTest(reply=reply):
                 workspace = Mock()
                 workspace.read_file.return_value = {"content": "Confidential repository content."}
-                model = Mock(side_effect=[
+                workspace.run_tests.return_value = {"ok": True}
+                responses = [
                     {"message": {"tool_calls": [{"id": "read", "function": {
                         "name": "read_file", "arguments": '{"path":"private.py"}',
                     }}]}},
                     {"message": {"tool_calls": [{"id": "handoff", "function": {
                         "name": "delegate_to_codex", "arguments": json.dumps({"brief": brief}),
                     }}]}},
-                    {"message": {"content": "Finished the request."}},
-                ])
+                ]
+                if status == "ok":
+                    responses.append({"message": {"tool_calls": [{"id": "test", "function": {
+                        "name": "run_tests", "arguments": "{}",
+                    }}]}})
+                responses.append({"message": {"content": "Finished the request."}})
+                model = Mock(side_effect=responses)
 
                 def worker(root, **kwargs):
                     self.assertEqual(list(root.iterdir()), [])
@@ -165,6 +171,7 @@ class SessionTest(unittest.TestCase):
                     self.assertEqual(kwargs["paths"], [])
                     self.assertFalse(kwargs["writable"])
                     self.assertTrue(kwargs["brief_only"])
+                    self.assertEqual(kwargs["model"], "frontier-model")
                     return {"status": "ok", "summary": "Reproduce the test in isolation."}
 
                 with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
@@ -172,18 +179,41 @@ class SessionTest(unittest.TestCase):
                 ]), patch("qwen_assist.session.LocalModel", return_value=model), patch(
                     "qwen_assist.session.delegate", side_effect=worker
                 ) as send:
-                    interactive(Namespace(port=8080, allow_codex=True), workspace)
+                    interactive(Namespace(port=8080, allow_codex=True, codex_model="frontier-model"), workspace)
 
                 workspace.read_file.assert_called_once_with(path="private.py")
                 self.assertIn(brief, output.getvalue())
                 messages, tools, _ = model.call_args.args
                 handoff = next(tool["function"] for tool in tools if tool["function"]["name"] == "delegate_to_codex")
                 self.assertEqual(handoff["parameters"]["required"], ["brief"])
-                self.assertEqual(json.loads(messages[-1]["content"])["status"], status)
+                result = next(message for message in messages if message.get("tool_call_id") == "handoff")
+                self.assertEqual(json.loads(result["content"])["status"], status)
                 if status == "ok":
                     send.assert_called_once()
+                    workspace.run_tests.assert_called_once_with()
+                    self.assertIn("Reproduce the test in isolation.", result["content"])
                 else:
                     send.assert_not_called()
+                    workspace.run_tests.assert_not_called()
+
+    def test_initial_prompt_runs_before_input_and_status_does_not_call_qwen(self):
+        args = Namespace(port=8080, allow_codex=False, plain=True, prompt="Explain the setup")
+        model = Mock(side_effect=[
+            {"message": {"content": "Setup explained."}},
+            {"message": {"content": "Install Git."}},
+        ])
+        with redirect_stdout(StringIO()) as output, patch("builtins.input", side_effect=[
+            "/status", "What should I install?", "/quit",
+        ]), patch("qwen_assist.session.LocalModel", return_value=model):
+            interactive(args, None)
+
+        self.assertIn("127.0.0.1:8080", output.getvalue())
+        self.assertIn("text chat", output.getvalue())
+        self.assertEqual(model.call_count, 2)
+        messages, _, _ = model.call_args.args
+        self.assertEqual([entry["content"] for entry in messages[1:]], [
+            "Explain the setup", "Setup explained.", "What should I install?",
+        ])
 
     def test_brief_worker_rejects_nonempty_directory_and_forces_chatgpt(self):
         with TemporaryDirectory() as directory:

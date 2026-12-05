@@ -141,7 +141,7 @@ def local_server(args):
                         process.wait()
 
 
-def send_handoff(brief, *, terminal=None, show_reply=True):
+def send_handoff(brief, *, terminal=None, show_reply=True, model=None):
     terminal = terminal or PlainTerminal()
     if (not brief.strip() or len(brief) > HANDOFF_LIMIT or terminal_text(brief) != brief
             or any(category(character) == "Cf" for character in brief)):
@@ -154,7 +154,7 @@ def send_handoff(brief, *, terminal=None, show_reply=True):
         with tempfile.TemporaryDirectory(prefix="qwen-codex-brief-", dir="/tmp") as directory:
             result = delegate(Path(directory), task=brief,
                               acceptance="Answer the brief directly with concise findings or recommendations.",
-                              paths=[], writable=False, brief_only=True)
+                              paths=[], writable=False, brief_only=True, model=model)
     finally:
         terminal.stop()
     if show_reply or result["status"] != "ok":
@@ -165,7 +165,10 @@ def send_handoff(brief, *, terminal=None, show_reply=True):
 
 
 def interactive(args, workspace):
-    commands = {"/help": "Show commands", "/new": "Reset the conversation", "/quit": "Exit"}
+    commands = {
+        "/help": "Show commands", "/status": "Show session settings",
+        "/new": "Reset the conversation", "/quit": "Exit",
+    }
     if workspace is not None:
         commands.update({"/diff": "Show changes", "/test": "Run configured tests", "/worktree": "Show worktree path"})
     if args.allow_codex:
@@ -185,11 +188,13 @@ def interactive(args, workspace):
     history = []
     text_started = False
     last_codex_reply = None
+    initial_prompt = getattr(args, "prompt", None)
+    codex_model = getattr(args, "codex_model", None)
 
     def show_text(value):
         nonlocal text_started
         if terminal.styled:
-            terminal.start("Qwen is writing …")
+            terminal.stream(value)
             return
         text_started = True
         print(terminal_text(value), end="", flush=True)
@@ -207,9 +212,12 @@ def interactive(args, workspace):
 
     def review_handoff(brief, *, manual=False):
         nonlocal last_codex_reply
-        result = send_handoff(brief, terminal=terminal, show_reply=manual or not terminal.styled)
-        if result.get("status") == "ok":
+        result = send_handoff(brief, terminal=terminal, show_reply=manual or not terminal.styled, model=codex_model)
+        if result["status"] == "ok":
             last_codex_reply = result["summary"]
+        if not manual:
+            label = "Qwen is checking Codex's reply …" if result["status"] == "ok" else "Qwen is continuing locally …"
+            terminal.start(label)
         return result
 
     agent = Agent(
@@ -220,13 +228,26 @@ def interactive(args, workspace):
         terminal.message("Type a request. /help shows commands. /quit exits.")
     while True:
         try:
-            prompt = terminal.prompt().strip()
+            if initial_prompt is None:
+                prompt = terminal.prompt().strip()
+            else:
+                prompt, initial_prompt = initial_prompt, None
             if prompt in ("/quit", "/exit"):
                 return
             if prompt == "/help":
                 terminal.message("\n".join(f"{command:10} {description}" for command, description in commands.items()))
                 if args.allow_codex:
-                    terminal.message("Ask Qwen to use Codex, or write your own brief with /codex <brief>.")
+                    terminal.message("Qwen can propose a Codex brief. Use /codex <brief> to write one yourself.")
+            elif prompt == "/status":
+                hosted = (codex_model or "CLI default") if args.allow_codex else "disabled"
+                lines = [f"Qwen model  {MODEL_ALIAS} · 127.0.0.1:{args.port}",
+                         f"Codex       {hosted}" + (" · review required" if args.allow_codex else "")]
+                if workspace is None:
+                    lines.append("Workspace   text chat")
+                else:
+                    lines.append(f"Worktree    {workspace.root}")
+                    lines.append("Tests       " + ("configured" if workspace.test_command else "disabled"))
+                terminal.message("\n".join(lines))
             elif prompt == "/new":
                 history.clear()
                 last_codex_reply = None
@@ -239,10 +260,12 @@ def interactive(args, workspace):
                 else:
                     terminal.message(last_codex_reply, label="Codex", language="markdown")
             elif prompt.startswith("/codex ") or prompt == "/codex":
-                if args.allow_codex:
-                    review_handoff(prompt[len("/codex"):].strip(), manual=True)
-                else:
+                if not args.allow_codex:
                     terminal.message("Start qwen with --allow-codex to enable reviewed briefs.")
+                elif prompt == "/codex":
+                    terminal.message("Use /codex <brief> or ask Qwen to gather context and propose a brief.")
+                else:
+                    review_handoff(prompt[len("/codex"):].strip(), manual=True)
             elif workspace is not None and prompt == "/diff":
                 diff = workspace.diff()
                 terminal.message(diff["patch"] or "No tracked changes.", language="diff" if diff["patch"] else None)
@@ -250,6 +273,8 @@ def interactive(args, workspace):
                     terminal.message("New files: " + ", ".join(diff["untracked"]))
                 if diff["truncated"]:
                     terminal.message("Diff preview truncated.")
+                if diff["protected_changes"]:
+                    terminal.message(f"Protected paths omitted: {diff['protected_changes']}")
             elif workspace is not None and prompt == "/test":
                 terminal.start("Running local tests …")
                 terminal.message(tool_result(workspace.run_tests()))
@@ -281,18 +306,28 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="qwen", description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Start from this directory in a Git repository")
     parser.add_argument("--chat", action="store_true", help="Text chat without repository tools")
-    parser.add_argument("--allow-codex", action="store_true", help="Enable manually reviewed Codex briefs")
+    parser.add_argument("--allow-codex", action="store_true", help="Let Qwen propose Codex briefs for your approval")
+    parser.add_argument("--codex-model", help="Use this hosted model instead of the Codex CLI default")
     parser.add_argument("--plain", action="store_true", help="Use the line-based prompt without terminal styling")
     parser.add_argument("--test-command", metavar="COMMAND", help="Local sandboxed test command")
     parser.add_argument("--backend", choices=("vulkan", "cpu"), default="vulkan", help="Backend when starting a server")
     parser.add_argument("--context", type=int, choices=(32768, 65536), default=32768, help="Context when starting a server")
     parser.add_argument("--port", type=int, default=8080, help="Local llama-server port")
     parser.add_argument("--model-file", type=Path, help="Local Qwen4 GGUF to use when starting a server")
+    parser.add_argument("prompt", nargs="?", help="Submit this initial request and keep the session open")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.chat and args.test_command is not None:
         parser.error("--test-command requires repository mode")
+    if args.codex_model is not None:
+        args.codex_model = args.codex_model.strip()
+        if not args.allow_codex or not args.codex_model:
+            parser.error("--codex-model requires --allow-codex and a nonempty model name")
+    if args.prompt is not None:
+        args.prompt = args.prompt.strip()
+        if not args.prompt or len(args.prompt) > PROMPT_LIMIT:
+            parser.error(f"Provide an initial request of 1–{PROMPT_LIMIT:,} characters")
     try:
         command = shlex.split(args.test_command) if args.test_command is not None else None
         if command == []:

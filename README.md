@@ -1,68 +1,61 @@
 # Qwen4 Local Assist
 
-Run Qwen4-35B-A3B on your machine as a terminal assistant for code and text. Use it to explore a repository, edit code in a separate Git worktree, or summarize pasted documents. For a difficult bug or a second opinion on a design, you can ask Qwen to hand an approved brief to hosted Codex.
+**A local-first coding assistant for your terminal.** Qwen4 runs on your machine, reads and edits code in a detached Git worktree, and can ask hosted Codex for a second opinion on hard tasks. You review each brief before it leaves your machine. Qwen uses the reply to continue the work locally.
 
 [![Qwen4-35B-A3B model on Hugging Face](docs/badges/model.svg)](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)
-[![Read the project's MIT License](docs/badges/license.svg)](LICENSE)
+[![MIT License](docs/badges/license.svg)](LICENSE)
+
+[Usage guide](docs/usage.md) · [Codex handoffs](#ask-codex-for-help) · [Contributing](#contributing)
 
 ## Quick start
 
-You’ll need Linux on x86-64, Python 3.12 or later, Git, and about 32 GB of disk space for the default 4-bit model.
-
-### 1. Start the local server
-
-Run both commands from the Qwen4 Local Assist checkout.
+You'll need Linux x86-64, Python 3.12+, Git, and about 32 GB of disk space for the default model. Install `bubblewrap` to run a project's tests from Qwen.
 
 ```bash
+git clone https://github.com/sebehrig/qwen4-local-assist.git
+cd qwen4-local-assist
 python3 -m qwen_assist.runtime setup
 python3 -m qwen_assist.runtime serve
 ```
 
-`setup` installs the pinned llama.cpp build. On its first run, `serve` downloads the model and starts the server on `127.0.0.1:8080`.
-
-### 2. Open a Qwen session
-
-Leave the server running. In a second terminal, open the Qwen4 Local Assist checkout and point Qwen at a Git repository that has at least one commit.
+The first `serve` downloads the model. Once the server is ready, open a second terminal in the assistant checkout and point Qwen at a Git repository with at least one commit.
 
 ```bash
-bin/qwen --repo /path/to/your/git-repo
+bin/qwen --repo /path/to/project 'Find out why the parser rejects empty input.'
 ```
 
-Use `bin/qwen --chat` for text chat. The [usage guide for terminal and runtime settings](docs/usage.md) covers adding `qwen` to your path, enabling the styled composer and sandboxed tests, and choosing CPU or Vulkan with a 32K or 64K context window.
+Omit the final argument to open an empty prompt. Use `bin/qwen --chat` for text work. See the [usage guide](docs/usage.md) for running on Vulkan, installing the styled terminal, and starting offline from cached weights.
 
-## Local coding and text work
+## Work in the terminal
 
-Use Qwen from a regular terminal or the VS Code terminal. In a coding session, Qwen can search and read files, make edits, and run the test command you configure. An isolated Git worktree holds the changes and stays available after you exit.
+The styled terminal has a multiline composer, slash-command completion, streamed replies, and rendered Markdown. Enter sends a prompt and Alt+Enter adds a line break.
 
-- `/diff` shows your changes for review.
-- `/worktree` shows where the separate checkout lives.
-- `/help` lists the available commands.
+| Command | Action |
+| --- | --- |
+| `/diff` | Preview edits and see which files were added |
+| `/test` | Run the command supplied via `--test-command` |
+| `/worktree` | Locate the detached checkout |
+| `/status` | Check the local endpoint, worktree, and Codex availability |
+| `/new` | Start a fresh conversation in the same worktree |
+| `/help` | List commands available in this session |
 
-In text chat, you can draft prose or summarize pasted documents using the same local server.
+The worktree starts from the project's committed `HEAD` and stays on disk after the session. Review the changes there before applying them to your branch.
 
 ## Ask Codex for help
 
-Add `--allow-codex` when you start the terminal session. For an architecture review, try this prompt.
+Install the [Codex CLI](https://github.com/openai/codex#quickstart), sign in with `codex login`, and launch Qwen with hosted handoffs enabled.
 
-> Inspect this repository locally, then ask Codex for a second opinion on the architecture.
+```bash
+bin/qwen --repo /path/to/project --allow-codex \
+  'Investigate the flaky test. Ask Codex for a second opinion if the evidence points to multiple causes.'
+```
 
-Qwen gathers evidence locally and drafts a brief for you to review. After you approve it, hosted Codex receives the brief in an empty workspace. The repository and private conversation stay local. Use `/codex-result` to read the full Codex reply.
+Qwen investigates locally and can propose a standalone brief when it needs help. It sends the approved brief from an empty workspace, then checks the suggestions against the repository and continues the task. Use `/codex <brief>` to write the brief yourself or `/codex-result` to read the latest reply. [Handoff settings and data sharing](docs/usage.md#optional-codex-handoff)
 
-The handoff uses your ChatGPT sign-in through the installed Codex CLI and works with the Codex allowance included in Plus. It requires no API key. [Codex availability by ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
+## Contributing
 
-## Key components
-
-- [Terminal launcher](bin/qwen) starts the interactive assistant.
-- [Assistant source](qwen_assist/) includes the local runtime, terminal session, and Codex integration.
-- [Benchmark suite and data](benchmarks/) includes measurement tools, synthetic workloads, scoring, and results.
-- [Tests](tests/) includes offline tests and a synthetic smoke test. Run `python3 -m unittest discover -s tests -q` to run the offline suite.
-
-See the [contributor guide for development and sandbox boundaries](AGENTS.md).
-
-## Benchmarks
-
-On the tested Intel Arc 140V, the best repeated fixed-length decode profile reached **10.36 tokens/s** median at 32K configured context. The input was 118 tokens. See the [full results and charts](benchmarks/RESULTS.md) and the [benchmark protocol](benchmarks/README.md).
+Run the offline suite with `python3 -m unittest discover -s tests -q`. See [AGENTS.md](AGENTS.md) for the code map and development conventions, and the [usage guide](docs/usage.md#verification) for the live smoke test.
 
 ## License
 
-The project code and documentation are available under the [MIT License](LICENSE). The downloaded model weights and third-party runtimes retain their upstream license terms.
+The project code and documentation are available under the [MIT License](LICENSE). Downloaded model weights and third-party runtimes retain their upstream license terms.

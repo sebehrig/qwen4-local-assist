@@ -22,7 +22,9 @@ _HOST_ENV = {
 }
 
 
-def _arguments(executable: str, workspace: Path, writable: bool, *, brief_only: bool = False) -> list[str]:
+def _arguments(
+    executable: str, workspace: Path, writable: bool, *, brief_only: bool = False, model: str | None = None,
+) -> list[str]:
     access = "write" if writable else "read"
     # Keep the whole TOML table in one override. Some paths contain dots.
     workspace_key = json.dumps(str(workspace), ensure_ascii=False).replace("\x7f", "\\u007f")
@@ -68,6 +70,8 @@ def _arguments(executable: str, workspace: Path, writable: bool, *, brief_only: 
     if brief_only:
         command.append("--skip-git-repo-check")
         overrides.extend(('forced_login_method="chatgpt"', "features.memories=false"))
+    if model is not None:
+        command.append(f"--model={model}")
     for override in overrides:
         command.extend(("-c", override))
     command.append("-")
@@ -161,6 +165,7 @@ def delegate(
     executable: str = "codex",
     timeout: float = 300,
     brief_only: bool = False,
+    model: str | None = None,
 ) -> dict:
     """Return a short Codex result. The caller owns consent and workspace setup."""
     if brief_only and (writable or paths or any(workspace.iterdir())):
@@ -204,7 +209,7 @@ def delegate(
             prompt_file.write(prompt)
             prompt_file.seek(0)
             with subprocess.Popen(
-                _arguments(os.path.abspath(binary), workspace, writable, brief_only=brief_only),
+                _arguments(os.path.abspath(binary), workspace, writable, brief_only=brief_only, model=model),
                 cwd=workspace,
                 env=host_env,
                 stdin=prompt_file,

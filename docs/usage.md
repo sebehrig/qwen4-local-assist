@@ -12,7 +12,7 @@ Run the bootstrap from the repository root. `setup` installs the pinned llama.cp
 | Address | `127.0.0.1:8080` |
 | Reasoning and MTP | Low reasoning with MTP off |
 
-For Vulkan, the host needs Vulkan drivers and access to a GPU render device. The default manual Vulkan profile requests 10 GPU layers. The benchmark protocol shows how to compare offload settings on your own hardware.
+For Vulkan, the host needs Vulkan drivers and access to a GPU render device. The default manual Vulkan profile requests 10 GPU layers.
 
 ```bash
 python3 -m qwen_assist.runtime setup --backend vulkan
@@ -30,7 +30,7 @@ The launcher reuses a ready loopback server that advertises `qwen4`. Once the ru
 From the lab checkout, add the launcher to your current shell's path to use `qwen` in other repositories, including from the VS Code terminal.
 
 ```bash
-export PATH="$PATH:$PWD/bin"
+export PATH="$PWD/bin:$PATH"
 ```
 
 The styled composer uses `prompt-toolkit` and `rich` from the current Python, a project-local environment, or Conda base. If the launcher falls back to the plain prompt, install the terminal dependencies locally.
@@ -40,14 +40,16 @@ python3 -m venv .local-llm/terminal-venv
 .local-llm/terminal-venv/bin/python -m pip install -r requirements-terminal.txt
 ```
 
-**Enter** sends a prompt, **Alt+Enter** inserts a line break, and **/** opens the command menu. The transcript stays in terminal scrollback and input history stays in memory. Use `--plain` for the line-based prompt or `--chat` for text work without repository tools.
+**Enter** sends a prompt, **Alt+Enter** inserts a line break, and **/** opens the command menu. **Ctrl+C** cancels the current input or request. The transcript stays in terminal scrollback and input history stays in memory. Use `--plain` for the line-based prompt or `--chat` for text work without repository tools. Pass a quoted initial request to send it immediately and keep the session open for follow-ups.
 
 | Command | Action |
 | --- | --- |
 | `/diff` | Review changes and new files in the worktree |
 | `/worktree` | Show the worktree path |
 | `/test` | Run the configured test command |
-| `/new` | Reset the conversation and the latest Codex reply |
+| `/status` | Show the local model endpoint, workspace, and Codex availability |
+| `/new` | Reset the conversation and the latest Codex reply in the current worktree |
+| `/help` | List available commands |
 | `/quit` | Exit the session |
 
 ### Worktrees and tests
@@ -58,13 +60,15 @@ Start from a trusted Git repository with a committed `HEAD`. The session copies 
 qwen --repo /path/to/project --test-command 'python3 -B -m unittest -v'
 ```
 
-Tests require working `bubblewrap` user namespaces on Linux. The configured command runs in a read-only worktree with an isolated network namespace and writable temporary space. Use tools available under `/usr` or the worktree. Direct build output to `/tmp` if the test command needs to write files.
+Tests require working `bubblewrap` user namespaces on Linux. On Ubuntu, install it with `sudo apt install bubblewrap` if `bwrap` is missing. The configured command runs in a read-only worktree with an isolated network namespace and writable temporary space. Use tools available under `/usr` or the worktree. Direct build output to `/tmp` if the test command needs to write files.
 
 ### Optional Codex handoff
 
-Start `qwen --allow-codex` and ask for a second opinion, or enter `/codex <brief>` to supply your own. For a repository question, Qwen gathers evidence locally and proposes a standalone brief for you to review. Scroll through the exact text, then press **Y** to approve or **Esc** to cancel. The approved text is sent to hosted Codex from an empty read-only workspace. Use `/codex-result` to see the last full reply.
+Start `qwen --allow-codex` to let Qwen propose a handoff when you ask or local investigation leaves a hard question. Qwen gathers evidence and drafts a standalone brief. Review it for private details, then press **Y** to approve or **Esc** to cancel. In plain mode, enter `y` or `n` at the confirmation prompt.
 
-This uses your installed Codex CLI's ChatGPT sign-in and plan allowance. Check the login with `codex login status`. If your Codex home contains global `AGENTS.md` guidance, use a separate `CODEX_HOME` signed into the same account for reviewed briefs. [Codex plan access](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) · [Global instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+The handoff sends the approved brief with a fixed request for concise advice. Codex starts in an empty read-only workspace. During a Qwen task, the reply becomes input for Qwen to check and act on locally. Use `/codex <brief>` to send your own question directly and `/codex-result` to show the latest reply.
+
+The worker uses the installed Codex CLI's ChatGPT sign-in and plan allowance. Check login with `codex login status`. It uses the Codex CLI's default model unless you pass `--codex-model MODEL` with `--allow-codex`. If your Codex home contains global `AGENTS.md` guidance, use a separate `CODEX_HOME` signed into the same account for reviewed briefs. [Codex plan access](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) · [Global instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 
 ## One-shot agent
 
@@ -78,6 +82,8 @@ python3 -m qwen_assist.agent --repo /path/to/project \
 
 The one-shot agent runs the configured test command after its task and returns a nonzero exit status if verification fails. Its own `--allow-codex` enables one hosted task with scoped access to the selected worktree. Hosted inference can receive files Codex inspects in that mode. Use it with a repository you are willing to share. For a handoff limited to an approved brief, use the interactive `qwen --allow-codex` flow above.
 
-## Live verification
+## Verification
 
-Run `python3 -m tests.smoke` against the server to exercise the coding flow on a synthetic fixture. `python3 -m tests.smoke --allow-codex` also exercises the hosted worker on synthetic code. Both require the local test sandbox. For a single timing probe, run `python3 -m benchmarks.probe /path/to/prompt.txt --tokens 128`. For repeated and scored trials, follow the [benchmark protocol](../benchmarks/README.md).
+Run `python3 -m unittest discover -s tests -q` for the offline suite. GitHub Actions runs the same suite on Ubuntu.
+
+With the local server running, `python3 -m tests.smoke` exercises the coding flow on a disposable Python project. `python3 -m tests.smoke --allow-codex` also sends the synthetic task to the hosted workspace worker. Both live modes require the local test sandbox.

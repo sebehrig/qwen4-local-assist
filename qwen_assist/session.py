@@ -51,7 +51,7 @@ def cached_model():
     raise RuntimeError("The cached Qwen4 4-bit shards are missing. Run python3 -m qwen_assist.runtime serve to download them.")
 
 
-def server_state(opener, base_url):
+def server_state(opener, base_url, *, require_images=False):
     def get(endpoint):
         with opener.open(base_url + endpoint, timeout=2) as response:
             return json.loads(response.read(64 * 1024))
@@ -71,19 +71,26 @@ def server_state(opener, base_url):
         raise RuntimeError(f"The service at {base_url} did not return a llama-server health response")
     models = get("/v1/models")
     available = models.get("data") if isinstance(models, dict) else None
-    if not isinstance(available, list) or not any(
-        isinstance(model, dict) and model.get("id") == MODEL_ALIAS for model in available
-    ):
+    available = available if isinstance(available, list) else []
+    local_model = next(
+        (model for model in available if isinstance(model, dict) and model.get("id") == MODEL_ALIAS), None
+    )
+    if local_model is None:
         raise RuntimeError(f"The server at {base_url} does not expose a model named {MODEL_ALIAS}")
+    if require_images:
+        architecture = local_model.get("architecture")
+        if not isinstance(architecture, dict) or "image" not in (architecture.get("input_modalities") or []):
+            raise RuntimeError(f"The {MODEL_ALIAS} server at {base_url} is running in text-only mode. "
+                               "Stop that server and relaunch qwen to load the cached vision projector.")
     return "ready"
 
 
-def wait_for_server(opener, base_url, *, process=None):
+def wait_for_server(opener, base_url, *, process=None, require_images=False):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if process is not None and process.poll() is not None:
             raise RuntimeError(f"llama-server exited with status {process.returncode}")
-        if server_state(opener, base_url) == "ready":
+        if server_state(opener, base_url, require_images=require_images) == "ready":
             return
         time.sleep(0.5)
     raise RuntimeError("llama-server took more than 180 seconds to become ready")
@@ -94,16 +101,18 @@ def local_server(args):
     base_url = f"http://127.0.0.1:{args.port}"
     opener = build_opener(ProxyHandler({}), NoRedirect())
     state_dir = project_directory(".local-llm", "sessions")
+    projector = getattr(args, "projector", None)
+    require_images = projector is not None
     with (state_dir / f"port-{args.port}.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError(f"Another qwen terminal session is using port {args.port}") from error
-        state = server_state(opener, base_url)
+        state = server_state(opener, base_url, require_images=require_images)
         if state != "absent":
             if state == "loading":
                 print(f"Waiting for the server at {base_url} …", flush=True)
-                wait_for_server(opener, base_url)
+                wait_for_server(opener, base_url, require_images=require_images)
             print(f"Using the running Qwen server at {base_url}.", flush=True)
             yield
             return
@@ -116,18 +125,19 @@ def local_server(args):
         command = server_arguments(
             server, backend=args.backend, context=args.context, quant=QUANTS[0], port=args.port,
             gpu_layers=40 if vulkan else None, model=args.model_file or cached_model(),
-            reasoning="off", mtp_draft_tokens=1 if vulkan else 0,
+            projector=projector, reasoning="off", mtp_draft_tokens=1 if vulkan and not require_images else 0,
             threads=2 if vulkan else 4, threads_batch=4,
         )
         log_path = state_dir / f"server-{args.port}.log"
-        print(f"Starting Qwen4 on {args.backend} at {args.context} tokens …", flush=True)
+        vision = " with vision" if require_images else ""
+        print(f"Starting Qwen4{vision} on {args.backend} at {args.context} tokens …", flush=True)
         with log_path.open("wb") as log:
             process = subprocess.Popen([*command, "--offline"], env=server_environment(),
                                        stdin=subprocess.DEVNULL, stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 try:
-                    wait_for_server(opener, base_url, process=process)
+                    wait_for_server(opener, base_url, process=process, require_images=require_images)
                 except (OSError, RuntimeError, ValueError) as error:
                     raise RuntimeError(f"{error}. Server log: {log_path}") from error
                 yield

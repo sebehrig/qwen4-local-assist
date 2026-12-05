@@ -82,6 +82,56 @@ python3 -m qwen_assist.agent --repo /path/to/project \
 
 The one-shot agent runs the configured test command after its task and returns a nonzero exit status if verification fails. Its own `--allow-codex` enables one hosted task with scoped access to the selected worktree. Hosted inference can receive files Codex inspects in that mode. Use it with a repository you are willing to share. For a handoff limited to an approved brief, use the interactive `qwen --allow-codex` flow above.
 
+## Codex CLI profile with local Qwen
+
+Codex CLI versions that support separate profiles can use Qwen through the loopback Responses API. Add a `qwen.config.toml` file in your Codex home, set `PYTHONPATH` to the absolute path of this checkout, and launch `bin/qwen-codex`. The launcher starts llama.cpp from the cached runtime and weights or reuses a ready server on port 8080. It uses Vulkan when a render device is available and stops the server it started when you exit. You can point a Bash alias at the absolute launcher path to use `qwen` from any directory. Plain `codex` uses its regular configuration.
+
+If an existing Bash terminal still has the old `codex --profile qwen` alias, reload it with `source ~/.bashrc` after closing the old Codex session. Use `type qwen` to confirm that the command points to `bin/qwen-codex`.
+
+To keep the profile's port 8080 available between terminal sessions, run `python3 -m qwen_assist.local_gateway` in a separate terminal. It owns the llama.cpp process on an internal loopback port and exposes the Responses bridge on 8080. The model stays loaded until the gateway stops. With a gateway running, `codex --profile qwen` can connect directly.
+
+```toml
+model = "qwen4"
+model_provider = "local_qwen"
+model_context_window = 32768
+approval_policy = "on-request"
+web_search = "disabled"
+developer_instructions = """
+The active model is Qwen4-35B-A3B running locally via llama.cpp. Codex is the terminal that hosts it.
+State that distinction when asked which model is answering.
+Do routine work locally. For complex refactoring, deep debugging, or a blocker
+after two attempts, propose a cloud_codex consultation. Include the relevant evidence,
+file paths if appropriate, and a focused question in the brief for the operator to review.
+Check the reply against local evidence before acting on it.
+"""
+
+[model_providers.local_qwen]
+name = "Qwen4 via llama.cpp"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+
+[mcp_servers.cloud_codex]
+command = "python3"
+args = ["-m", "qwen_assist.cloud_mcp"]
+env = { PYTHONPATH = "/path/to/qwen4-local-assist" }
+default_tools_approval_mode = "prompt"
+tool_timeout_sec = 310
+```
+
+The adapter exposes one consultation tool and uses the installed `codex app-server` with ChatGPT sign-in. Codex CLI prompts before dispatch. The cloud worker runs in an empty read-only directory and receives the approved brief as text. Put the necessary shareable context in that brief.
+
+Run `qwen cloud-status` in a second terminal to watch the latest consultation. It shows the exact proposed and approved brief, whether it has been dispatched, elapsed time, and time since the last confirmed activity. Use `qwen cloud-status --once` for a snapshot. The latest brief is kept locally in `.local-llm/cloud-status/latest.json` with owner-only access. Codex CLI continues to handle approval in the main terminal.
+
+The launcher translates Codex tool namespaces for llama.cpp over loopback so Qwen can call `cloud_codex`. The local model receives Codex's built-in tools and the `cloud_codex` MCP tool. Other registered MCP tools stay out of its 32K context.
+
+### Local image input
+
+Run `python3 -m qwen_assist.runtime setup-vision` once from this checkout to download and verify the matching Qwen4 projector (899 MB). Exit any running text-only session and stop its llama.cpp server before relaunching `qwen`. The launcher loads the cached projector on CPU and advertises image input to Codex. For a manually managed server, use `python3 -m qwen_assist.runtime serve --backend vulkan --vision`.
+
+Paste or attach a local image in the terminal, or run `qwen exec --image=/path/to/chart.png 'Describe the visible trend and labeled levels.'` from Bash. Image inference runs through loopback. The optional Codex consultation still sends an approved text brief.
+
 ## Verification
 
 Run `python3 -m unittest discover -s tests -q` for the offline suite. GitHub Actions runs the same suite on Ubuntu.

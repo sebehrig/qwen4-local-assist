@@ -22,9 +22,7 @@ _HOST_ENV = {
 }
 
 
-def _arguments(
-    executable: str, workspace: Path, writable: bool, *, brief_only: bool = False, model: str | None = None,
-) -> list[str]:
+def worker_overrides(workspace: Path, writable: bool, *, brief_only: bool = False) -> list[str]:
     access = "write" if writable else "read"
     # Keep the whole TOML table in one override. Some paths contain dots.
     workspace_key = json.dumps(str(workspace), ensure_ascii=False).replace("\x7f", "\\u007f")
@@ -63,16 +61,23 @@ def _arguments(
         'skills.include_instructions=false',
         'features.skip_host_skill_discovery=true',
     ]
+    if brief_only:
+        overrides.extend(('forced_login_method="chatgpt"', "features.memories=false"))
+    return overrides
+
+
+def _arguments(
+    executable: str, workspace: Path, writable: bool, *, brief_only: bool = False, model: str | None = None,
+) -> list[str]:
     command = [
         executable, "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
         "--strict-config", "--json", "--color", "never", "-C", str(workspace),
     ]
     if brief_only:
         command.append("--skip-git-repo-check")
-        overrides.extend(('forced_login_method="chatgpt"', "features.memories=false"))
     if model is not None:
         command.append(f"--model={model}")
-    for override in overrides:
+    for override in worker_overrides(workspace, writable, brief_only=brief_only):
         command.extend(("-c", override))
     command.append("-")
     return command

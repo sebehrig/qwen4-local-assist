@@ -107,6 +107,30 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(command[command.index(flag) + 1], value)
         self.assertNotIn("--reasoning-effort", command)
 
+    def test_setup_vision_publishes_only_a_verified_projector(self):
+        def verify(_url, destination, _sha, *, description):
+            self.assertEqual(description, "Qwen4 vision projector")
+            self.assertIsNone(runtime.cached_projector())
+            destination.write_bytes(b"synthetic projector")
+            raise RuntimeError("checksum failed")
+
+        with patch.object(runtime, "download_verified", side_effect=verify):
+            with self.assertRaisesRegex(RuntimeError, "checksum failed"):
+                runtime.install_projector()
+        self.assertIsNone(runtime.cached_projector())
+
+    def test_serve_vision_loads_the_cached_projector_on_cpu(self):
+        server = self.root / "llama-server"
+        server.touch(mode=0o755)
+        projector = self.root / "mmproj-F16.gguf"
+        projector.touch()
+        with patch.object(runtime, "cached_projector", return_value=projector), patch.object(runtime.os, "execve") as launch:
+            self.assertEqual(runtime.main(["serve", "--server", str(server), "--vision"]), 0)
+        _, command, _ = launch.call_args.args
+        self.assertEqual(command[command.index("--mmproj") + 1], str(projector))
+        self.assertIn("--no-mmproj-offload", command)
+        self.assertNotIn("--no-mmproj", command)
+
     def test_serve_passes_through_cpu_thread_counts(self):
         server = self.root / "llama-server"
         server.touch(mode=0o755)

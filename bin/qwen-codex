@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+launcher=$(readlink -f -- "${BASH_SOURCE[0]}")
+root=${launcher%/bin/qwen-codex}
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m qwen_assist.codex_session "$@"

@@ -28,6 +28,9 @@ RELEASES = {
 MODEL_REPO = "unsloth/Qwen4-35B-A3B-GGUF"
 MODEL_ALIAS = "qwen4"
 QUANTS = ("UD-IQ4_XS", "UD-IQ3_XXS")
+PROJECTOR_NAME = "mmproj-F16.gguf"
+PROJECTOR_REVISION = "85a51187d937d87d799be9a10fa30732ee31432c"
+PROJECTOR_SHA256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
 
 
 def project_directory(*parts):
@@ -58,14 +61,38 @@ def find_server(runtime):
     return servers[0]
 
 
-def download_archive(url, destination, expected_sha256):
+def download_verified(url, destination, expected_sha256, *, description):
     digest = hashlib.sha256()
     with urlopen(url, timeout=60) as response, destination.open("wb") as archive:
         while chunk := response.read(1024 * 1024):
             archive.write(chunk)
             digest.update(chunk)
     if digest.hexdigest() != expected_sha256:
-        raise RuntimeError("The llama.cpp release archive failed SHA-256 verification")
+        raise RuntimeError(f"The {description} failed SHA-256 verification")
+
+
+def download_archive(url, destination, expected_sha256):
+    download_verified(url, destination, expected_sha256, description="llama.cpp release archive")
+
+
+def cached_projector():
+    path = PROJECT_ROOT / ".local-llm" / "models" / "qwen4-35b-a3b" / PROJECTOR_NAME
+    return path if path.is_file() else None
+
+
+def install_projector():
+    existing = cached_projector()
+    if existing is not None:
+        return existing
+    cache = project_directory(".local-llm", "models", "qwen4-35b-a3b")
+    destination = cache / PROJECTOR_NAME
+    print("Downloading the Qwen4 vision projector (899 MB) …", flush=True)
+    with tempfile.TemporaryDirectory(prefix="vision-", dir=cache) as directory:
+        staged = Path(directory) / PROJECTOR_NAME
+        url = f"https://huggingface.co/{MODEL_REPO}/resolve/{PROJECTOR_REVISION}/{PROJECTOR_NAME}"
+        download_verified(url, staged, PROJECTOR_SHA256, description="Qwen4 vision projector")
+        staged.replace(destination)
+    return destination
 
 
 def install_runtime(backend):
@@ -97,7 +124,7 @@ def install_runtime(backend):
     return find_server(destination)
 
 
-def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, model=None,
+def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, model=None, projector=None,
                      reasoning="low", mtp_draft_tokens=0, threads=None, threads_batch=None):
     if backend == "cpu":
         if gpu_layers is not None:
@@ -113,6 +140,12 @@ def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, 
         if model.suffix != ".gguf" or not model.is_file():
             raise ValueError("--model must point to an existing GGUF file")
         model_flags = ["--model", str(model)]
+    vision_flags = ["--no-mmproj"]
+    if projector is not None:
+        projector = projector.expanduser().absolute()
+        if projector.suffix != ".gguf" or not projector.is_file():
+            raise ValueError("The vision projector must be an existing GGUF file")
+        vision_flags = ["--mmproj", str(projector), "--no-mmproj-offload"]
 
     reasoning_flags = ["--reasoning", "off"] if reasoning == "off" else ["--reasoning-effort", reasoning]
     speculative_flags = ["--spec-type", "none"]
@@ -131,7 +164,7 @@ def server_arguments(server, *, backend, context, quant, port, gpu_layers=None, 
         "--alias", MODEL_ALIAS,
         "--ctx-size", str(context), "--parallel", "1",
         "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
-        "--no-mmproj", "--cache-ram", "0", "--ctx-checkpoints", "2",
+        *vision_flags, "--cache-ram", "0", "--ctx-checkpoints", "2",
         "--jinja", *reasoning_flags, *speculative_flags,
         "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
     ]
@@ -158,9 +191,12 @@ def serve(args):
         if not server.is_file() or not os.access(server, os.X_OK):
             raise ValueError("--server must point to an executable llama-server")
 
+    projector = cached_projector() if getattr(args, "vision", False) else None
+    if getattr(args, "vision", False) and projector is None:
+        raise RuntimeError("Run python3 -m qwen_assist.runtime setup-vision to install the projector")
     command = server_arguments(
         server, backend=args.backend, context=args.context, quant=args.quant,
-        port=args.port, gpu_layers=args.gpu_layers, model=args.model,
+        port=args.port, gpu_layers=args.gpu_layers, model=args.model, projector=projector,
         reasoning=args.reasoning, mtp_draft_tokens=args.mtp_draft_tokens,
         threads=args.threads, threads_batch=args.threads_batch,
     )
@@ -172,6 +208,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     setup_parser = commands.add_parser("setup", help="Download the pinned llama.cpp release")
+    commands.add_parser("setup-vision", help="Download the matching Qwen4 vision projector")
     serve_parser = commands.add_parser("serve", help="Start Qwen4 on the local interface")
     for command in (setup_parser, serve_parser):
         command.add_argument("--backend", choices=RELEASES, default="cpu")
@@ -187,11 +224,14 @@ def main(argv=None):
                               help="Tokens to draft with the model's embedded MTP head (0 disables)")
     serve_parser.add_argument("--server", type=Path, help="Use an existing llama-server executable")
     serve_parser.add_argument("--model", type=Path, help="Use an existing GGUF or the first of its shards")
+    serve_parser.add_argument("--vision", action="store_true", help="Load the cached Qwen4 vision projector")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "setup":
             print(f"llama-server available at {install_runtime(args.backend)}")
+        elif args.command == "setup-vision":
+            print(f"Qwen4 vision projector available at {install_projector()}")
         else:
             if not 1 <= args.port <= 65535:
                 parser.error("--port must be between 1 and 65535")

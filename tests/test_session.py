@@ -81,6 +81,15 @@ class SessionTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "model named qwen4"):
             server_state(opener, "http://127.0.0.1:8080")
 
+    def test_vision_session_rejects_an_existing_text_server(self):
+        opener = Mock()
+        opener.open.side_effect = [
+            BytesIO(b'{"status":"ok"}'),
+            BytesIO(b'{"data":[{"id":"qwen4","architecture":{"input_modalities":["text"]}}]}'),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "text-only mode"):
+            server_state(opener, "http://127.0.0.1:8080", require_images=True)
+
     def test_reuses_ready_server_without_starting_or_stopping_it(self):
         args = Namespace(port=8080)
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(

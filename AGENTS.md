@@ -1,13 +1,14 @@
 # Qwen4 Local Assist contributor guide
 
-This Ubuntu-focused Python project runs Qwen4 through a local llama.cpp server. Qwen leads interactive coding tasks and can ask hosted Codex for advice via an operator-reviewed brief.
+This Ubuntu-focused Python project runs Qwen4 locally through Strata or llama.cpp. Qwen leads interactive coding tasks and can ask hosted Codex for advice via an operator-reviewed brief.
 
 See the [usage guide](docs/usage.md) for runtime, terminal, and handoff options.
 
 ## Code map
 
 - `bin/qwen` launches `qwen_assist/session.py`. `qwen_assist/terminal.py` handles input and presentation.
-- `bin/qwen-codex` launches `qwen_assist/codex_session.py` with the local Qwen profile. `qwen_assist/responses_bridge.py` translates Codex tool calls for llama.cpp, and `qwen_assist/local_gateway.py` provides a stable loopback endpoint for direct profile sessions.
+- `bin/qwen-codex` launches `qwen_assist/codex_session.py` with the local Qwen profile. `qwen_assist/responses_bridge.py` translates Codex tool calls for the local server, and `qwen_assist/local_gateway.py` provides a stable loopback endpoint for direct profile sessions.
+- `qwen_assist/inference.py` selects the local engine and prepares a Strata run config for each session.
 - `qwen_assist/runtime.py` manages the pinned llama.cpp runtime, cached models, vision projector, and server settings.
 - `qwen_assist/agent.py` handles local completions and the tool loop. `qwen_assist/workspace.py` owns Git worktrees, repository tools, and bubblewrap test isolation.
 - `qwen_assist/codex_worker.py` runs the optional hosted handoff through the user's Codex CLI login.

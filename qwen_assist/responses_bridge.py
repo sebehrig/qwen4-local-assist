@@ -1,4 +1,4 @@
-"""Translate Codex's Responses tool namespaces for the local llama.cpp server."""
+"""Translate Codex's Responses tool namespaces for the local inference server."""
 
 from contextlib import contextmanager
 import hashlib
@@ -29,7 +29,7 @@ def check_images(payload, *, vision):
                 continue
             if not vision:
                 raise ValueError("Vision is disabled. Install the projector with "
-                                 "python3 -m qwen_assist.runtime setup-vision and restart qwen.")
+                                 "python3 -m qwen_assist.runtime setup-vision and launch qwen-codex --engine llama.cpp.")
             if not str(part.get("image_url", "")).startswith("data:image/"):
                 raise ValueError("Attach a local image file to Qwen.")
 
@@ -146,7 +146,7 @@ class ResponsesHandler(BaseHTTPRequestHandler):
         except HTTPError as error:
             response = error
         except (URLError, OSError):
-            self.send_error(502, "Cannot reach local llama.cpp")
+            self.send_error(502, "Cannot reach the local inference server")
             return
 
         with response:

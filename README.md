@@ -11,6 +11,8 @@
 
 You'll need Linux x86-64, Python 3.12+, Git, and about 32 GB of disk space for the default model. Install `bubblewrap` to run a project's tests from Qwen.
 
+Both launchers prefer a prepared [Strata profile](docs/usage.md#choosing-an-inference-engine). For a fresh checkout, the commands below set up llama.cpp.
+
 ```bash
 git clone https://github.com/sebehrig/qwen4-local-assist.git
 cd qwen4-local-assist
@@ -56,7 +58,7 @@ Qwen investigates locally and can propose a standalone brief when it needs help.
 
 Set up the [local Qwen profile](docs/usage.md#codex-cli-profile-with-local-qwen), then run `bin/qwen-codex`. This opens the Codex terminal with Qwen4 as the local model and `cloud_codex` available for approved consultations. Plain `codex` uses its regular configuration.
 
-- **Local images.** Run `python3 -m qwen_assist.runtime setup-vision` once, then attach a chart or screenshot in a fresh session. The launcher loads the cached projector and processes the image locally. [Image setup](docs/usage.md#local-image-input)
+- **Local images.** Run `python3 -m qwen_assist.runtime setup-vision` once, then open a session with `bin/qwen-codex --engine llama.cpp` and attach a chart or screenshot. [Image setup](docs/usage.md#local-image-input)
 - **Handoff progress.** Run `bin/qwen-codex cloud-status` in a second terminal to see the proposed brief, dispatch status, elapsed time, and last confirmed activity.
 
 ## Contributing

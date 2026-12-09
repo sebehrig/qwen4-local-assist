@@ -1,13 +1,14 @@
 """Start a Qwen4 Local Assist session in your terminal."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import json
 import os
 from pathlib import Path
 import readline
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from urllib.request import ProxyHandler, build_opener
 from .workspace import GIT_ARGS, GIT_ENV, Workspace, create_worktree
 from .codex_worker import delegate
 from .agent import Agent, LocalModel, NoRedirect, terminal_text, tool_result
+from .inference import DEFAULT_CONTEXT, add_engine_options, configure_engine, strata_command
 from .runtime import (
     MODEL_ALIAS, MODEL_REPO, QUANTS, find_server, project_directory,
     runtime_directory, server_arguments, server_environment,
@@ -51,7 +53,7 @@ def cached_model():
     raise RuntimeError("The cached Qwen4 4-bit shards are missing. Run python3 -m qwen_assist.runtime serve to download them.")
 
 
-def server_state(opener, base_url, *, require_images=False):
+def server_state(opener, base_url, *, require_images=False, engine=None):
     def get(endpoint):
         with opener.open(base_url + endpoint, timeout=2) as response:
             return json.loads(response.read(64 * 1024))
@@ -61,14 +63,19 @@ def server_state(opener, base_url, *, require_images=False):
     except HTTPError as error:
         with error:
             if error.code == 503:
-                return "loading"
+                return "loading", None
         raise RuntimeError(f"The service at {base_url} returned HTTP {error.code} for /health") from error
     except URLError as error:
         if isinstance(error.reason, ConnectionRefusedError):
-            return "absent"
+            return "absent", None
         raise RuntimeError(f"Cannot reach the loopback server at {base_url}: {error.reason}") from error
     if not isinstance(health, dict) or health.get("status") != "ok":
-        raise RuntimeError(f"The service at {base_url} did not return a llama-server health response")
+        raise RuntimeError(f"The service at {base_url} did not return a Qwen server health response")
+    running_engine = "strata" if health.get("service") == "strata" else "llama.cpp"
+    if engine and engine != running_engine:
+        raise RuntimeError(f"{base_url} is serving {running_engine}. Stop that server to start {engine}.")
+    if running_engine == "strata" and health.get("loaded") is False:
+        return "loading", None
     models = get("/v1/models")
     available = models.get("data") if isinstance(models, dict) else None
     available = available if isinstance(available, list) else []
@@ -82,18 +89,35 @@ def server_state(opener, base_url, *, require_images=False):
         if not isinstance(architecture, dict) or "image" not in (architecture.get("input_modalities") or []):
             raise RuntimeError(f"The {MODEL_ALIAS} server at {base_url} is running in text-only mode. "
                                "Stop that server and relaunch qwen to load the cached vision projector.")
-    return "ready"
+    context = health.get("max_context") if running_engine == "strata" else None
+    return "ready", context if type(context) is int and context > 0 else None
 
 
-def wait_for_server(opener, base_url, *, process=None, require_images=False):
+def wait_for_server(opener, base_url, *, process=None, require_images=False, engine=None):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if process is not None and process.poll() is not None:
-            raise RuntimeError(f"llama-server exited with status {process.returncode}")
-        if server_state(opener, base_url, require_images=require_images) == "ready":
-            return
+            raise RuntimeError(f"{engine or 'Qwen server'} exited with status {process.returncode}")
+        state, context = server_state(opener, base_url, require_images=require_images, engine=engine)
+        if state == "ready":
+            return context
         time.sleep(0.5)
-    raise RuntimeError("llama-server took more than 180 seconds to become ready")
+    raise RuntimeError(f"{engine or 'Qwen server'} took more than 180 seconds to become ready")
+
+
+def llama_command(args, projector):
+    runtime = runtime_directory(args.backend)
+    if not runtime.is_dir():
+        raise RuntimeError(f"Run python3 -m qwen_assist.runtime setup --backend {args.backend} first")
+    vulkan = args.backend == "vulkan"
+    args.context = args.context or DEFAULT_CONTEXT
+    command = server_arguments(
+        find_server(runtime), backend=args.backend, context=args.context, quant=QUANTS[0], port=args.port,
+        gpu_layers=40 if vulkan else None, model=args.model_file or cached_model(),
+        projector=projector, reasoning="off", mtp_draft_tokens=1 if vulkan and projector is None else 0,
+        threads=2 if vulkan else 4, threads_batch=4,
+    )
+    return [*command, "--offline"]
 
 
 @contextmanager
@@ -101,6 +125,7 @@ def local_server(args):
     base_url = f"http://127.0.0.1:{args.port}"
     opener = build_opener(ProxyHandler({}), NoRedirect())
     state_dir = project_directory(".local-llm", "sessions")
+    engine = getattr(args, "engine", None)
     projector = getattr(args, "projector", None)
     require_images = projector is not None
     with (state_dir / f"port-{args.port}.lock").open("a") as lock:
@@ -108,36 +133,33 @@ def local_server(args):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError(f"Another qwen terminal session is using port {args.port}") from error
-        state = server_state(opener, base_url, require_images=require_images)
+        state, context = server_state(opener, base_url, require_images=require_images, engine=engine)
         if state != "absent":
             if state == "loading":
                 print(f"Waiting for the server at {base_url} …", flush=True)
-                wait_for_server(opener, base_url, require_images=require_images)
+                context = wait_for_server(opener, base_url, require_images=require_images, engine=engine)
+            if context is not None:
+                args.context = context
             print(f"Using the running Qwen server at {base_url}.", flush=True)
             yield
             return
 
-        runtime = runtime_directory(args.backend)
-        if not runtime.is_dir():
-            raise RuntimeError(f"Run python3 -m qwen_assist.runtime setup --backend {args.backend} first")
-        server = find_server(runtime)
-        vulkan = args.backend == "vulkan"
-        command = server_arguments(
-            server, backend=args.backend, context=args.context, quant=QUANTS[0], port=args.port,
-            gpu_layers=40 if vulkan else None, model=args.model_file or cached_model(),
-            projector=projector, reasoning="off", mtp_draft_tokens=1 if vulkan and not require_images else 0,
-            threads=2 if vulkan else 4, threads_batch=4,
-        )
+        engine = engine or "llama.cpp"
+        launch = (strata_command(args, state_dir) if engine == "strata"
+                  else nullcontext(llama_command(args, projector)))
         log_path = state_dir / f"server-{args.port}.log"
         vision = " with vision" if require_images else ""
-        print(f"Starting Qwen4{vision} on {args.backend} at {args.context} tokens …", flush=True)
-        with log_path.open("wb") as log:
-            process = subprocess.Popen([*command, "--offline"], env=server_environment(),
+        with launch as command, log_path.open("wb") as log:
+            print(f"Starting Qwen4{vision} with {engine} at {args.context} tokens …", flush=True)
+            process = subprocess.Popen(command, env=server_environment(),
                                        stdin=subprocess.DEVNULL, stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 try:
-                    wait_for_server(opener, base_url, process=process, require_images=require_images)
+                    context = wait_for_server(opener, base_url, process=process,
+                                              require_images=require_images, engine=engine)
+                    if context is not None:
+                        args.context = context
                 except (OSError, RuntimeError, ValueError) as error:
                     raise RuntimeError(f"{error}. Server log: {log_path}") from error
                 yield
@@ -147,7 +169,10 @@ def local_server(args):
                     try:
                         process.wait(timeout=10)
                     except subprocess.TimeoutExpired:
-                        process.kill()
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
                         process.wait()
 
 
@@ -320,9 +345,9 @@ def main(argv=None):
     parser.add_argument("--codex-model", help="Use this hosted model instead of the Codex CLI default")
     parser.add_argument("--plain", action="store_true", help="Use the line-based prompt without terminal styling")
     parser.add_argument("--test-command", metavar="COMMAND", help="Local sandboxed test command")
-    parser.add_argument("--backend", choices=("vulkan", "cpu"), default="vulkan", help="Backend when starting a server")
-    parser.add_argument("--context", type=int, choices=(32768, 65536), default=32768, help="Context when starting a server")
-    parser.add_argument("--port", type=int, default=8080, help="Local llama-server port")
+    add_engine_options(parser)
+    parser.add_argument("--context", type=int, choices=(32768, 65536), help="Override the server's context size")
+    parser.add_argument("--port", type=int, default=8080, help="Local inference server port")
     parser.add_argument("--model-file", type=Path, help="Local Qwen4 GGUF to use when starting a server")
     parser.add_argument("prompt", nargs="?", help="Submit this initial request and keep the session open")
     args = parser.parse_args(argv)
@@ -339,6 +364,7 @@ def main(argv=None):
         if not args.prompt or len(args.prompt) > PROMPT_LIMIT:
             parser.error(f"Provide an initial request of 1–{PROMPT_LIMIT:,} characters")
     try:
+        configure_engine(args, llama_backend="vulkan")
         command = shlex.split(args.test_command) if args.test_command is not None else None
         if command == []:
             parser.error("Provide a nonempty test command")

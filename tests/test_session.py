@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from qwen_assist.codex_worker import _arguments, delegate
 from qwen_assist.agent import Agent, LocalModel
+from qwen_assist.inference import configure_engine, strata_command
 from qwen_assist.session import interactive, local_server, send_handoff, server_state
 
 
@@ -81,6 +82,61 @@ class SessionTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "model named qwen4"):
             server_state(opener, "http://127.0.0.1:8080")
 
+    def test_strata_reports_loading_before_advertising_models(self):
+        opener = Mock()
+        opener.open.return_value = BytesIO(b'{"status":"ok","service":"strata","loaded":false}')
+        self.assertEqual(server_state(opener, "http://127.0.0.1:8080", engine="strata"), ("loading", None))
+        opener.open.assert_called_once()
+
+    def test_strata_ready_reports_its_context(self):
+        opener = Mock()
+        opener.open.side_effect = [
+            BytesIO(b'{"status":"ok","service":"strata","loaded":true,"max_context":65536}'),
+            BytesIO(b'{"data":[{"id":"qwen4"}]}'),
+        ]
+        self.assertEqual(server_state(opener, "http://127.0.0.1:8080", engine="strata"), ("ready", 65536))
+
+    def test_existing_server_of_a_different_engine_is_rejected(self):
+        opener = Mock()
+        opener.open.return_value = BytesIO(b'{"status":"ok"}')
+        with self.assertRaisesRegex(RuntimeError, r"serving llama\.cpp"):
+            server_state(opener, "http://127.0.0.1:8080", engine="strata")
+
+    def test_configured_strata_is_preferred_and_legacy_backend_selects_llama(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {}, clear=True), patch(
+            "qwen_assist.inference.STRATA_DIRECTORY", Path(directory)
+        ):
+            for profile_exists, backend, expected in (
+                (False, None, "llama.cpp"), (True, None, "strata"), (True, "cpu", "llama.cpp"),
+            ):
+                with self.subTest(profile_exists=profile_exists, backend=backend):
+                    if profile_exists:
+                        (Path(directory) / "profile.json").touch()
+                    args = Namespace(engine=None, backend=backend, strata_profile=None)
+                    configure_engine(args, llama_backend="vulkan")
+                    self.assertEqual(args.engine, expected)
+                    self.assertEqual(args.backend, backend or "vulkan")
+
+    def test_strata_run_config_adds_alias_and_preserves_mtp(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {"QWEN_STRATA_BIN": "/opt/strata"}):
+            state = Path(directory)
+            source = state / "source.json"
+            original = {"args": ["--max-ctx", "32768", "--spec", "2"], "aliases": ["local"],
+                        "qwen4_mtp": "/models/draft", "qwen4_mtp_mode": "on"}
+            source.write_text(json.dumps(original))
+            args = Namespace(strata_profile=source, context=65536, port=18082)
+            with strata_command(args, state) as command:
+                profile = Path(command[command.index("--profile") + 1])
+                config = json.loads(profile.read_text())
+                self.assertEqual(config["aliases"], ["local", "qwen4"])
+                self.assertEqual(config["args"], ["--spec", "2", "--max-context", "65536"])
+                self.assertEqual(config["qwen4_mtp"], "/models/draft")
+                self.assertEqual(config["qwen4_mtp_mode"], "on")
+                self.assertIn("--offline", command)
+                self.assertEqual(command[command.index("--host") + 1], "127.0.0.1")
+            self.assertFalse(profile.exists())
+            self.assertEqual(json.loads(source.read_text()), original)
+
     def test_vision_session_rejects_an_existing_text_server(self):
         opener = Mock()
         opener.open.side_effect = [
@@ -94,20 +150,24 @@ class SessionTest(unittest.TestCase):
         args = Namespace(port=8080)
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
             "qwen_assist.session.project_directory", return_value=Path(directory)
-        ), patch("qwen_assist.session.server_state", return_value="ready"), patch("qwen_assist.session.subprocess.Popen") as start:
+        ), patch("qwen_assist.session.server_state", return_value=("ready", 65536)), patch(
+            "qwen_assist.session.subprocess.Popen"
+        ) as start:
             with local_server(args):
-                pass
+                self.assertEqual(args.context, 65536)
             start.assert_not_called()
 
     def test_started_server_is_stopped_when_session_raises(self):
         args = Namespace(port=8080, backend="vulkan", context=32768)
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()), patch(
             "qwen_assist.session.project_directory", return_value=Path(directory)
-        ), patch("qwen_assist.session.server_state", return_value="absent"), patch(
+        ), patch("qwen_assist.session.server_state", return_value=("absent", None)), patch(
             "qwen_assist.session.runtime_directory", return_value=Path(directory)
         ), patch("qwen_assist.session.find_server", return_value="llama-server"), patch(
             "qwen_assist.session.server_environment", return_value={}
-        ), patch("qwen_assist.session.wait_for_server"), patch("qwen_assist.session.subprocess.Popen") as start:
+        ), patch("qwen_assist.session.wait_for_server", return_value=None), patch(
+            "qwen_assist.session.subprocess.Popen"
+        ) as start:
             args.model_file = Path(directory) / "cached.gguf"
             args.model_file.touch()
             process = start.return_value

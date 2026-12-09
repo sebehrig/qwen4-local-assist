@@ -9,7 +9,7 @@
       "visibility": "list",
       "supported_in_api": true,
       "priority": 1,
-      "base_instructions": "You are Qwen4-35B-A3B running locally through llama.cpp in a Codex terminal. Inspect the relevant files, follow the user's repository guidance, make focused edits, and verify your work with the available tools. Report the changes and the checks you ran.",
+      "base_instructions": "You are Qwen4-35B-A3B running locally in a Codex terminal. Inspect the relevant files, follow the user's repository guidance, make focused edits, and verify your work with the available tools. Report the changes and the checks you ran.",
       "supports_reasoning_summary_parameter": false,
       "support_verbosity": false,
       "truncation_policy": {"mode": "tokens", "limit": 4000},
